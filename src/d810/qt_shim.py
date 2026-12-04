@@ -55,7 +55,8 @@ def _is_ida_gui_available() -> bool:
     except ImportError:
         return False
 
-    return idaapi.is_idaq()
+    is_idaq = getattr(idaapi, "is_idaq", None)
+    return bool(is_idaq and is_idaq())
 
 
 # Skip Qt imports entirely if not in GUI mode
@@ -154,6 +155,7 @@ QT5: bool = False
 QT6: bool = False
 QT_VERSION: Literal[5, 6] = 5  # type: ignore[assignment]
 QT_BINDING: Literal["PyQt5", "PySide6"] = "PyQt5"  # type: ignore[assignment]
+sip: Any = None
 
 # Skip Qt imports if not in GUI mode - prevents errors in headless/idalib mode
 if not _QT_AVAILABLE:
@@ -700,9 +702,9 @@ else:
             | QtCore.Qt.TextSelectableByKeyboard.value
         )
     except ImportError:
-        # Fall back to PyQt5 (IDA 9.1, Qt5)
+        # Older IDA builds use PyQt5 and may omit the bundled sip module.
         try:
-            from PyQt5 import QtCore, QtGui, QtWidgets, sip
+            from PyQt5 import QtCore, QtGui, QtWidgets
             from PyQt5.QtCore import QEvent, QObject, Qt, QTimer
             from PyQt5.QtGui import (
                 QBrush,
@@ -755,6 +757,14 @@ else:
                 QVBoxLayout,
                 QWidget,
             )
+
+            try:
+                from PyQt5 import sip
+            except ImportError:
+                try:
+                    import sip
+                except ImportError:
+                    sip = None
 
             QT_VERSION = 5  # type: ignore[assignment]
             QT_BINDING = "PyQt5"  # type: ignore[assignment]
@@ -962,8 +972,9 @@ def wrapinstance(ptr: int, base) -> object:
     """
     if QT6:
         return shiboken6.wrapInstance(ptr, base)  # type: ignore[name-defined]
-    else:
-        return sip.wrapinstance(ptr, base)  # type: ignore[name-defined]
+    if sip is None:
+        raise RuntimeError("PyQt5 requires sip to wrap a C++ pointer.")
+    return sip.wrapinstance(ptr, base)
 
 
 # Set up compatibility shims immediately upon import

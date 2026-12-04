@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import importlib.util
 import sys
 import types
 import warnings
 from pathlib import Path
+
+import pytest
 
 from d810 import qt_shim
 
@@ -21,6 +24,12 @@ def test_ida_gui_detection_accepts_virtualenv_backed_idapython(
     assert qt_shim._is_ida_gui_available() is True
 
 
+def test_ida_gui_detection_handles_an_api_without_is_idaq(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "idaapi", types.SimpleNamespace())
+
+    assert qt_shim._is_ida_gui_available() is False
+
+
 def test_pyqt5_branch_imports_qpixmap_from_qtgui() -> None:
     pyqt5_gui_imports = QT_SHIM_SOURCE.rsplit("from PyQt5.QtGui import", 1)[1].split(
         "from PyQt5.QtWidgets import", 1
@@ -31,6 +40,44 @@ def test_pyqt5_branch_imports_qpixmap_from_qtgui() -> None:
 
     assert "QPixmap," in pyqt5_gui_imports
     assert "QPixmap," not in pyqt5_widget_imports
+
+
+@pytest.mark.parametrize("legacy_sip_available", [False, True])
+def test_pyqt5_gui_import_survives_missing_bundled_sip(
+    monkeypatch, legacy_sip_available,
+) -> None:
+    def fake_widget(name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return object()
+
+    pyqt5 = types.ModuleType("PyQt5")
+    pyqt5.__path__ = []
+    for name in ("QtCore", "QtGui", "QtWidgets"):
+        binding = types.ModuleType(f"PyQt5.{name}")
+        binding.__getattr__ = fake_widget
+        setattr(pyqt5, name, binding)
+        monkeypatch.setitem(sys.modules, binding.__name__, binding)
+    pyqt5.QtCore.Qt = types.SimpleNamespace(
+        TextSelectableByMouse=1, TextSelectableByKeyboard=2,
+    )
+    pointer_wrapper = types.SimpleNamespace(wrapinstance=lambda ptr, base: ptr)
+    monkeypatch.setitem(sys.modules, "idaapi", types.SimpleNamespace(is_idaq=lambda: True))
+    monkeypatch.setitem(sys.modules, "PySide6", None)
+    monkeypatch.setitem(sys.modules, "PyQt5", pyqt5)
+    monkeypatch.setitem(sys.modules, "PyQt5.sip", None)
+    monkeypatch.setitem(sys.modules, "sip", pointer_wrapper if legacy_sip_available else None)
+
+    spec = importlib.util.spec_from_file_location("_test_pyqt5_shim", qt_shim.__file__)
+    shim = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(shim)
+
+    assert shim.QT5 is True
+    if legacy_sip_available:
+        assert shim.wrapinstance(9, object) == 9
+    else:
+        with pytest.raises(RuntimeError, match="sip"):
+            shim.wrapinstance(9, object)
 
 
 def test_headless_shim_reports_graphics_unavailable() -> None:

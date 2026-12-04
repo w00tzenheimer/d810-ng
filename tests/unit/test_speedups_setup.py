@@ -110,6 +110,19 @@ def test_ida_runtime_lib_dir_uses_container_runtime(monkeypatch, tmp_path):
     assert runtime_lib_dir() == tmp_path
 
 
+@pytest.mark.parametrize("legacy_env", ["IDADIR", "LD_LIBRARY_PATH"])
+def test_ida_runtime_lib_dir_falls_back_to_legacy_install_paths(monkeypatch, tmp_path, legacy_env):
+    helpers = _load_setup_helpers(monkeypatch)
+    runtime_lib_dir = helpers["_ida_runtime_lib_dir"]
+    for name in ("IDA_INSTALL_DIR", "IDA_PREFIX", "IDADIR", "LD_LIBRARY_PATH"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("IDA_INSTALL_DIR", str(tmp_path / "missing"))
+    monkeypatch.setenv(legacy_env, str(tmp_path))
+    (tmp_path / "libida.so").touch()
+
+    assert runtime_lib_dir() == tmp_path
+
+
 @pytest.mark.parametrize("layout", ["include", "src/include"])
 def test_sdk_reuses_shared_install_before_local_cache(monkeypatch, tmp_path, layout):
     monkeypatch.setenv("HOME", str(tmp_path))

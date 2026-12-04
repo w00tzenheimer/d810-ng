@@ -48,6 +48,18 @@ class TestMopSnapshot:
         finally:
             operand.this = pointer
 
+    def test_to_mop_reconstructs_global_in_hexrays_context(
+        self, ida_database, configure_hexrays,
+    ):
+        address = 0x140001000
+        snapshot = MopSnapshot(t=ida_hexrays.mop_v, size=8, gaddr=address)
+
+        operand = snapshot.to_mop()
+
+        assert operand.t == ida_hexrays.mop_v
+        assert operand.g == address
+        assert operand.size == 8
+
     def test_frozen_immutable(self):
         snap = MopSnapshot(t=2, size=4, value=42)
         with pytest.raises(AttributeError):

@@ -128,14 +128,18 @@ def _windows_sdk_lib_subdir(
 
 
 def _ida_runtime_lib_dir() -> pathlib.Path | None:
-    """Return the live IDA runtime library directory when available."""
-    install_dir = os.environ.get("IDA_INSTALL_DIR") or os.environ.get("IDA_PREFIX")
-    if not install_dir:
-        return None
-
-    runtime_dir = pathlib.Path(install_dir)
-    if (runtime_dir / "libida.so").exists():
-        return runtime_dir
+    """Return the first configured Linux directory that provides libida."""
+    candidates = (
+        os.environ.get("IDA_INSTALL_DIR"),
+        os.environ.get("IDA_PREFIX"),
+        os.environ.get("IDADIR"),
+        *os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep),
+    )
+    for install_dir in candidates:
+        if install_dir:
+            runtime_dir = pathlib.Path(install_dir)
+            if (runtime_dir / "libida.so").is_file():
+                return runtime_dir
     return None
 
 
