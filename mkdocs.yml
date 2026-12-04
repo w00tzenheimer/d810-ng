@@ -1,0 +1,13 @@
+site_name: D-810 ng Documentation
+site_description: Install, use, and upgrade the D-810 ng plugin for Hex-Rays.
+site_url: https://w00tzenheimer.github.io/d810-ng/
+repo_url: https://github.com/w00tzenheimer/d810-ng
+repo_name: w00tzenheimer/d810-ng
+docs_dir: user-guide
+theme: mkdocs
+nav:
+  - Overview: index.md
+  - Installation: installation.md
+  - First session: first-session.md
+  - Upgrade from 0.6.x: upgrade.md
+  - Support and sponsorship: support.md

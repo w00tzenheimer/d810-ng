@@ -1,20 +1,26 @@
 [![d810-ng tests](https://github.com/w00tzenheimer/d810-ng/actions/workflows/python.yml/badge.svg)](https://github.com/w00tzenheimer/d810-ng/actions/workflows/python.yml)
 
-# Introduction
+# D-810 ng
 
-## What is D-810 ng
+D-810 ng is an IDA Pro plugin that simplifies obfuscated Hex-Rays microcode
+during decompilation. Use it to simplify mixed Boolean-arithmetic expressions,
+recover control flow from flattened dispatchers, and apply ordered passes to
+an IDA project or a single function.
 
-D-810 ng (Next Generation) is an IDA Pro plugin which can be used to deobfuscate code at decompilation time by modifying IDA Pro microcode.
-It was designed with the following goals in mind:
+- [Install D-810 ng](user-guide/installation.md)
+- [Deobfuscate your first function](user-guide/first-session.md)
+- [Upgrade from 0.6.x](user-guide/upgrade.md)
+- [Read the 1.0 documentation preview](https://w00tzenheimer.github.io/d810-ng/)
 
-* It should have as least as possible impact on our standard reverse engineering workflow
-  * Fully integrated to IDA Pro
-* It should be easily extensible and configurable
-  * Fast creation of new deobfuscation rules
-  * Configurable so that we don't have to modify the source code to use rules for a specific project
-* Performance impact should be reasonable
-  * Our goal is to be transparent for the reverse engineer
-  * But we don't care if the decompilation of a function takes 1 more second if the resulting code is much simpler.
+The 1.0 series requires Python 3.11 or later and uses Config v2 for project
+files. See the [0.6.6 README](https://github.com/w00tzenheimer/d810-ng/blob/v0.6.6/README.md)
+for the previous release's installation instructions and compatibility requirements.
+
+## Commercial support and sponsorship
+
+We offer commercial support and sponsored development for D-810 ng.
+Contact [the maintainers](mailto:mabdelkader@gmail.com) to discuss a
+commercial engagement or sponsoring ongoing maintenance and feature work.
 
 ## D-810? What's that?
 
@@ -462,25 +468,26 @@ So an unknown obfuscator that flattens with, say, an equality-chain dispatcher i
 
 ## Installation
 
-**D-810 ng supports IDA 9 or later with Python 3.11 or later.**
+**D-810 ng 1.0 requires IDA Pro with Hex-Rays and Python 3.11 or later.**
+The automated IDA system tests target IDA 9.4. See
+[installation and compatibility](user-guide/installation.md) for the wheel
+matrix and known issues.
 
 There are two supported installation paths: a managed HCLI installation for
 normal use, or an editable source checkout for development.
 
 ### Install with HCLI
 
-Use the normal plugin-repository path:
+Once the 1.0 release is available in the Hex-Rays community repository, use
+the normal plugin-repository path:
 
 ```bash
 hcli plugin install d810-ng
 ```
 
-HCLI reads `ida-plugin.json`, selects the exact `d810-ng==<plugin version>`
-wheel for IDA's Python ABI and the host platform, and installs that wheel into
-IDA's Python environment. The selected wheel already contains D-810's
-compiled native speedups, so the HCLI path requires neither a compiler nor the
-IDA SDK. See [D-810 ng in the Hex-Rays Plugin Repository](https://plugins.hex-rays.com/w00tzenheimer/d810-ng)
-and the official [HCLI plugin documentation](https://hcli.docs.hex-rays.com/getting-started/quick-start/)
+The plugin manifest pins `d810-ng` to the matching version on PyPI.
+The wheel supplies the native speedups for IDA's Python ABI and host platform.
+See the [HCLI plugin documentation](https://hcli.docs.hex-rays.com/user-guide/plugin-manager/)
 for HCLI setup and plugin-management commands.
 
 If no compatible wheel exists for the current platform and ABI, installation
@@ -627,7 +634,9 @@ Fixture-only projects use stable names such as
 shape catalogues, and spike configurations remain separate data fixtures and
 are not bundled runtime defaults.
 
-To migrate an older user project offline, run:
+After backing up your project directory, move any verified unchanged copies
+of stock 0.6.x projects out of the active directory so 1.0 can use its bundled
+Config v2 profiles. To migrate a customized project offline, run:
 
 ```bash
 python tools/migrations/migrate_project_config_v2.py INPUT --output OUTPUT
@@ -1135,49 +1144,39 @@ explicitly when MBA rules change:
 PYTHONPATH=src:tests pyenv exec python -m pytest tests/unit/mba/ -m slow -v --tb=short
 ```
 
-### System & E2E Tests (Headless IDA)
+### System and end-to-end tests
 
-D-810 ng has a comprehensive integration/system test suite that runs inside headless IDA Pro (`idalib`). These tests run within local Docker containers containing pre-configured IDA instances.
+Run the system tests from the main checkout using Docker and a licensed
+IDA 9.4 test image. The runner reads the image setting from the local
+environment or `.env`.
 
-**Prerequisites**:
-* Docker and Docker Compose
-* Access to `ghcr.io/w00tzenheimer/idapro-linux` images
-
-#### Run all System/E2E Tests:
 ```bash
-docker compose run --rm --entrypoint bash idapro-tests-9.2 -c \
-  "pip install -e .[dev] -q && pytest tests/system/ -v --tb=short"
+./tools/scripts/run_system_tests_docker.sh system
+./tools/scripts/run_system_tests_docker.sh system -- -k OLLVMPatterns
 ```
 
-#### Run a specific E2E test file:
-```bash
-docker compose run --rm --entrypoint bash idapro-tests-9.2 -c \
-  "pip install -e .[dev] -q && pytest tests/system/e2e/test_libdeobfuscated_dsl.py::TestOLLVMPatterns -v --tb=short"
-```
+For a checkout under `.worktrees`, pass `-w <worktree>` from the main checkout.
 
-#### Docker Services
+## Saving your work
 
-| Service | Image | Python | Description |
-|---------|-------|--------|-------------|
-| `idapro-tests` | `idapro-linux:idapro-tests` | 3.10 | Legacy test container |
-| `idapro-tests-9.2` | `idapro-linux:idapro-tests-9.2-py312` | 3.12 | Primary test container (recommended) |
-
-## Warnings
-
-This plugin is still in early stage of development, so issues ~~may~~ will happen.
-
-* Modifying incorrectly IDA microcode may lead IDA to crash. We try to detect that as much as possible to avoid crash, but since it may still happen **save you IDA database often**
-* Plugin is tested on Windows, Mac and Linux.
+Save a copy of your IDA database before trying a new pass or project. Incorrect
+microcode transformations can crash the decompiler.
 
 ## Documentation
 
-Headless/script-driven usage is documented in [HEADLESS.md](HEADLESS.md).
+See the [user guide](user-guide/index.md) for installation, upgrades, and
+interactive use. The [headless API](HEADLESS.md) covers scripted decompilation.
 
-Currently, you can read our [blog post](https://eshard.com/posts/) to get some information.
+Build the guide from a clean checkout with
+`uvx --from mkdocs==1.6.1 mkdocs build --strict --site-dir .tmp/docs-preview`.
+Maintainers can publish the verified guide with
+`uvx --from mkdocs==1.6.1 mkdocs gh-deploy --strict --site-dir .tmp/docs-preview`.
+GitHub Pages serves the generated site from `gh-pages`.
 
 ## Licenses
 
-This library is licensed under LGPL V3 license. See the [LICENSE](LICENSE) file for details.
+D-810 ng is licensed under the GNU Affero General Public License v3.0.
+See [LICENSE](LICENSE) for the license text.
 
 ## Authors
 
