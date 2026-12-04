@@ -36,8 +36,8 @@ def _run(workflow, step, tmp_path, **env):
     )
 
 
-@pytest.mark.parametrize(('version', 'expected'), [('1.0.0b2', 'true'), ('1.0.0rc1', 'true'), ('1.0.0', 'false')])
-def test_release_receipt_records_checked_out_commit_and_pep440_prerelease(tmp_path, version, expected):
+@pytest.mark.parametrize('version', ['1.0.0b2', '1.0.0rc1', '1.0.0'])
+def test_release_receipt_records_checked_out_commit(tmp_path, version):
     source = tmp_path / 'src/d810'
     source.mkdir(parents=True)
     (source / '__init__.py').write_text(f'__version__ = {version!r}\n')
@@ -51,8 +51,6 @@ def test_release_receipt_records_checked_out_commit_and_pep440_prerelease(tmp_pa
     result = _run('release.yml', 'Record release source', tmp_path, RELEASE_TAG=f'v{version}')
     assert result.returncode == 0, result.stderr
     assert json.loads((tmp_path / '.release-source/receipt.json').read_text()) == {'tag': f'v{version}', 'sha': sha}
-    assert f'prerelease={expected}' in (tmp_path / 'outputs').read_text()
-    assert 'prerelease: ${{ steps.source.outputs.prerelease }}' in (ROOT / '.github/workflows/release.yml').read_text()
 
 
 def test_workflow_run_resolves_receipt_not_default_branch_sha(tmp_path):
@@ -61,12 +59,13 @@ def test_workflow_run_resolves_receipt_not_default_branch_sha(tmp_path):
     (tmp_path / '.release-source/receipt.json').write_text(json.dumps({'tag': 'v1.0.0b2', 'sha': sha}))
     result = _run('deploy.yml', 'Resolve source', tmp_path, EVENT_NAME='workflow_run', EVENT_SHA='b' * 40)
     assert result.returncode == 0, result.stderr
-    assert (tmp_path / 'outputs').read_text().strip() == f'sha={sha}'
+    assert (tmp_path / 'outputs').read_text().splitlines() == [
+        'tag=v1.0.0b2', 'version=1.0.0b2', 'prerelease=true', f'sha={sha}',
+    ]
 
 
-@pytest.mark.parametrize('event', ['workflow_dispatch', 'release'])
-def test_direct_deploy_uses_event_sha(tmp_path, event):
-    result = _run('deploy.yml', 'Resolve source', tmp_path, EVENT_NAME=event, EVENT_SHA='c' * 40)
+def test_manual_deploy_uses_event_sha(tmp_path):
+    result = _run('deploy.yml', 'Resolve source', tmp_path, EVENT_NAME='workflow_dispatch', EVENT_SHA='c' * 40)
     assert result.returncode == 0, result.stderr
     assert (tmp_path / 'outputs').read_text().strip() == f'sha={"c" * 40}'
 
@@ -82,13 +81,43 @@ def test_invalid_receipt_fails_closed(tmp_path, receipt):
 
 def test_deploy_gates_upstream_success_and_exact_repository_and_run():
     text = (ROOT / '.github/workflows/deploy.yml').read_text()
-    build = text.split('    build_wheels:', 1)[1].split('        strategy:', 1)[0]
-    assert "github.event.workflow_run.conclusion == 'success'" in build
-    assert 'github.event.workflow_run.head_repository.full_name == github.repository' in build
+    source = text.split('    resolve_source:', 1)[1].split('    build_wheels:', 1)[0]
+    assert "github.event.workflow_run.conclusion == 'success'" in source
+    assert 'github.event.workflow_run.head_repository.full_name == github.repository' in source
     assert 'run-id: ${{ github.event.workflow_run.id }}' in text
     assert 'repository: ${{ github.repository }}' in text
-    assert 'ref: ${{ steps.source.outputs.sha }}' in text
+    assert 'ref: ${{ needs.resolve_source.outputs.sha }}' in text
     assert 'needs: [build_wheels]' in text
+
+
+def test_github_release_waits_for_public_pypi_wheels():
+    source = (ROOT / '.github/workflows/release.yml').read_text()
+    assert 'contents: write' not in source
+    assert 'Create GitHub Release' not in source
+
+    deploy = (ROOT / '.github/workflows/deploy.yml').read_text()
+    assert '\n    release:\n' not in deploy
+    publish = deploy.split('    publish_github_release:', 1)[1]
+    assert 'needs: [resolve_source, upload_to_pypi]' in publish
+    assert "github.event_name == 'workflow_run'" in publish
+    assert 'github.event.workflow_run.head_repository.full_name == github.repository' in publish
+    assert publish.index('Verify public PyPI wheels') < publish.index('Create GitHub Release')
+    assert '--verify-tag' in publish
+
+
+@pytest.mark.parametrize(('tag', 'version', 'prerelease'), [
+    ('v1.0.0rc1', '1.0.0rc1', 'true'),
+    ('v1.0.0', '1.0.0', 'false'),
+])
+def test_github_release_receipt_controls_version_and_prerelease(tmp_path, tag, version, prerelease):
+    (tmp_path / '.release-source').mkdir()
+    sha = 'a' * 40
+    (tmp_path / '.release-source/receipt.json').write_text(json.dumps({'tag': tag, 'sha': sha}))
+    result = _run('deploy.yml', 'Resolve source', tmp_path, EVENT_NAME='workflow_run', EVENT_SHA='b' * 40)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'outputs').read_text().splitlines() == [
+        f'tag={tag}', f'version={version}', f'prerelease={prerelease}', f'sha={sha}',
+    ]
 
 
 @pytest.mark.parametrize('tag', ['v1.0.0b1', 'main', 'v1.0.0b2\nsha=injected'])

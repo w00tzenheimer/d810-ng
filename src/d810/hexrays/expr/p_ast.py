@@ -843,6 +843,24 @@ class AstConstant(AstLeaf):
         super().__init__(name)
         self.expected_value = expected_value
         self.expected_size = expected_size
+        self._expected_before_match = None
+
+    def clone(self):
+        new_constant = super().clone()
+        new_constant._expected_before_match = self._expected_before_match
+        return new_constant
+
+    def _bind_expected(self, value, size):
+        if self._expected_before_match is None:
+            self._expected_before_match = (self.expected_value, self.expected_size)
+        self.expected_value = value
+        self.expected_size = size
+
+    def reset_mops(self):
+        super().reset_mops()
+        if self._expected_before_match is not None:
+            self.expected_value, self.expected_size = self._expected_before_match
+            self._expected_before_match = None
 
     @property
     def value(self):
@@ -922,8 +940,7 @@ class AstConstant(AstLeaf):
                 self.mop = MopSnapshot.from_mop(other_mop)
         if self.expected_value is None:
             if not read_only:
-                self.expected_value = other_value
-                self.expected_size = other_size
+                self._bind_expected(other_value, other_size)
             else:
                 return True
         return self.expected_value == other_value
@@ -987,14 +1004,12 @@ class AstConstant(AstLeaf):
             self.mop = source_leaf.mop
             # Also update expected_value from the mop
             if isinstance(source_leaf.mop, MopSnapshot) and source_leaf.mop.is_constant:
-                self.expected_value = source_leaf.mop.value
-                self.expected_size = source_leaf.mop.size
+                self._bind_expected(source_leaf.mop.value, source_leaf.mop.size)
             elif (
                 not isinstance(source_leaf.mop, MopSnapshot)
                 and source_leaf.mop.t == ida_hexrays.mop_n
             ):
-                self.expected_value = source_leaf.mop.nnn.value
-                self.expected_size = source_leaf.mop.size
+                self._bind_expected(source_leaf.mop.nnn.value, source_leaf.mop.size)
             return True
 
         # For computed constants, copy to expected_value
@@ -1002,13 +1017,12 @@ class AstConstant(AstLeaf):
         if source_value is None:
             source_value = getattr(source_leaf, "expected_value", None)
         if source_value is not None:
-            self.expected_value = source_value
-            # Try to get size too
             source_size = getattr(source_leaf, "expected_size", None)
             if source_size is None:
                 source_size = getattr(source_leaf, "dest_size", None)
-            if source_size is not None:
-                self.expected_size = source_size
+            self._bind_expected(
+                source_value, self.expected_size if source_size is None else source_size
+            )
             return True
 
         return False
