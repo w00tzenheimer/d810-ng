@@ -1,135 +1,80 @@
-name: Build and upload to PyPI
+name: Publish the verified 0.6.7 release artifacts
 
 on:
-    workflow_dispatch:
-    release:
-        types:
-            - published
-    workflow_run:
-        workflows: ["Release"]
-        types:
-            - completed
+  workflow_dispatch:
 
-concurrency:
-    group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
-    cancel-in-progress: true
+permissions:
+  actions: read
+  contents: read
+  id-token: write
 
 jobs:
-    build_sdist:
-        name: Build source distribution
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                  ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-                  persist-credentials: false
-
-            - name: Display version
-              run: |
-                  python --version
-                  pip --version
-
-            - name: Install pypa/build and pypa/twine
-              run: |
-                  pip install --upgrade pip
-                  pip install --upgrade setuptools==77.0.1
-                  pip install --upgrade build==1.3.0
-                  pip install --upgrade twine==6.2.0
-                  pip install --upgrade packaging==25.0
-                  echo "Installed versions:"
-                  pip list | grep -E "(twine|packaging|setuptools|build)"
-
-            - name: Build sdist
-              run: |
-                  rm -rf dist/*
-                  python -m build --sdist
-
-            - name: Display content of dist folder
-              run: |
-                  ls -shR dist/
-
-            - name: Run twine check
-              run: |
-                  twine check dist/*
-
-            - name: Upload artifact
-              uses: actions/upload-artifact@v4
-              with:
-                  path: ./dist/*.tar.gz
-                  name: cibw-sdist
-
-    build_wheels:
-        name: Build wheels for ${{ matrix.os }}
-        runs-on: ${{ matrix.runs-on }}
+  publish:
+    if: github.repository == 'w00tzenheimer/d810-ng'
+    runs-on: ubuntu-latest
+    env:
+      WHEEL_RUN: '47390450007'
+      SDIST_RUN: '47392068575'
+      RELEASE_SHA: b357aa35aa42d1e1da9c58471c2a66ec12889818
+    steps:
+      - name: Verify release and artifact provenance
         env:
-            IDA_SDK: ${{ github.workspace }}/.ida-sdk
-        strategy:
-            matrix:
-                include:
-                    - os: linux-intel
-                      runs-on: ubuntu-latest
-                    - os: windows-intel
-                      runs-on: windows-latest
-                    - os: macos-intel
-                      runs-on: macos-15-intel
-                    - os: macos-arm
-                      runs-on: macos-latest
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v0.6.7" --jq .sha)" = "$RELEASE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$WHEEL_RUN" --jq '[.head_repository.full_name,.head_sha,.workflow_id,.conclusion] | join(" ")')" = "$GITHUB_REPOSITORY $RELEASE_SHA 330070039 success"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SDIST_RUN" --jq '[.head_repository.full_name,.head_sha,.event] | join(" ")')" = "$GITHUB_REPOSITORY $RELEASE_SHA workflow_run"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SDIST_RUN/jobs" --jq '.jobs[] | select(.name == "Build source distribution") | .conclusion')" = success
 
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                  ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-                  persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.WHEEL_RUN }}
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
 
-            - name: Ensure IDA SDK
-              uses: ./.github/actions/ensure-ida-sdk
-              with:
-                sdk-dir: .ida-sdk
-                ref: 7f8fd3100142295bffa5eabb2ce6f5b5ac163c6b
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SDIST_RUN }}
+          name: cibw-sdist
+          path: dist
 
-            - name: Build wheels
-              uses: pypa/cibuildwheel@v3.1
-              env:
-                  CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-*"
-                  # IDA SDK is 64-bit only — skip 32-bit wheels
-                  CIBW_SKIP: "*-win32 *-musllinux_*"
-                  # Enable optional Cython speedups during wheel build
-                  CIBW_ENVIRONMENT: "D810_BUILD_SPEEDUPS=1"
-                  CIBW_BEFORE_BUILD: "pip install Cython>=3.0.0"
-              with:
-                  package-dir: .
-                  output-dir: wheelhouse
-                  config-file: "{package}/pyproject.toml"
+      - name: Verify the files to publish
+        run: |
+          python - <<'PY'
+          from email import message_from_bytes
+          from pathlib import Path
+          from tarfile import open as open_tar
+          from zipfile import ZipFile
 
-            - uses: actions/upload-artifact@v4
-              with:
-                  name: cibw-wheels-${{ matrix.os }}-${{ strategy.job-index }}
-                  path: ./wheelhouse/*.whl
+          dist = Path("dist")
+          expected_platforms = {"arm64", "x86_64", "manylinux", "win_amd64"}
+          coverage = set()
+          for wheel in dist.glob("*.whl"):
+              _, version, abi, _, platform = wheel.stem.split("-", 4)
+              assert version == "0.6.7" and abi in {"cp310", "cp311", "cp312", "cp313"}
+              if platform.startswith("manylinux") and platform.endswith("_x86_64"):
+                  platform = "manylinux"
+              elif platform.startswith("macosx"):
+                  platform = platform.split("_", 3)[3]
+              assert platform in expected_platforms
+              assert (abi, platform) not in coverage, wheel
+              coverage.add((abi, platform))
+              with ZipFile(wheel) as archive:
+                  metadata = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+                  assert message_from_bytes(archive.read(metadata))["Version"] == "0.6.7"
+                  assert any(name.startswith("d810/speedups/") and name.endswith((".so", ".pyd")) for name in archive.namelist())
 
-    upload_to_pypi:
-        needs: [build_wheels, build_sdist]
-        runs-on: ubuntu-latest
-        name: Upload to PyPI
-        permissions:
-            id-token: write
-        steps:
-            - name: Download dist
-              uses: actions/download-artifact@v4
-              with:
-                  pattern: cibw-*
-                  path: dist
-                  merge-multiple: true
+          assert len(coverage) == 16, coverage
+          sdist = dist / "d810_ng-0.6.7.tar.gz"
+          assert len(list(dist.iterdir())) == 17 and sdist.is_file()
+          with open_tar(sdist) as archive:
+              metadata = archive.extractfile("d810_ng-0.6.7/PKG-INFO")
+              assert metadata is not None and message_from_bytes(metadata.read())["Version"] == "0.6.7"
+          PY
 
-            - name: Display downloaded files
-              run: |
-                  ls -shR dist/
-
-            - uses: pypa/gh-action-pypi-publish@release/v1
-              if: >-
-                  (github.repository_owner == 'w00tzenheimer' ||
-                  github.repository_owner == 'mahmoudimus') && (
-                  (github.event_name == 'release' && github.event.action == 'published') ||
-                  (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
-                  github.event_name == 'workflow_dispatch')
-              with:
-                  skip-existing: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
