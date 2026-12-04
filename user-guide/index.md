@@ -7,7 +7,7 @@ fold and propagate constants, and recover control flow from flattened
 dispatchers.
 
 This guide previews the 1.0 series. For the current public release, see
-the [0.6.6 README](https://github.com/w00tzenheimer/d810-ng/blob/v0.6.6/README.md).
+the [latest release on GitHub](https://github.com/w00tzenheimer/d810-ng/releases/latest).
 
 - [Install D-810 ng](installation.md) and check your IDAPython version.
 - [Run your first decompilation](first-session.md) with the default project.
