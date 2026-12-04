@@ -10,6 +10,10 @@ import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
+from packaging.version import Version
+
+from d810 import __version__
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -61,9 +65,8 @@ def test_core_python_floor_is_declared_in_core_metadata() -> None:
     assert project["requires-python"] == ">=3.11"
 
 
-def test_core_release_version_is_the_extension_api_floor() -> None:
-    source = (ROOT / "src/d810/__init__.py").read_text(encoding="utf-8")
-    assert '__version__ = "1.0.0b2"' in source
+def test_core_release_version_meets_the_extension_api_floor() -> None:
+    assert Version(__version__) >= Version("1.0.0b2")
 
 
 def test_core_readme_documents_the_external_egraph_install() -> None:
@@ -166,7 +169,7 @@ def test_core_wheel_metadata_record_and_installation(tmp_path: Path) -> None:
         names = set(archive.namelist())
         metadata_name = next(name for name in names if name.endswith(".dist-info/METADATA"))
         metadata = archive.read(metadata_name).decode("utf-8")
-        assert "Version: 1.0.0b2" in metadata
+        assert f"Version: {__version__}\n" in metadata
         assert "Requires-Python: >=3.11" in metadata
         assert "Requires-Dist: d810-egglog>=0.1.0" in metadata
         assert "Requires-Dist: egglog" not in metadata
@@ -208,11 +211,13 @@ def test_core_wheel_metadata_record_and_installation(tmp_path: Path) -> None:
             str(python),
             "-c",
             (
+                "import sys; "
                 "from importlib.metadata import entry_points, version; "
                 "import d810; "
-                "assert version('d810-ng') == '1.0.0b2'; "
+                "assert version('d810-ng') == d810.__version__ == sys.argv[1]; "
                 "assert tuple(entry_points(group='d810.backends')) == ()"
             ),
+            __version__,
         ],
         cwd=ROOT,
         env=environment,
