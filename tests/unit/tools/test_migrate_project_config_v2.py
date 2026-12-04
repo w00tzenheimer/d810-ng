@@ -1336,10 +1336,10 @@ def test_cli_single_file_open_verification_close_failure_is_controlled(
             raise OSError("injected input close failure")
         real_close(descriptor)
 
-    monkeypatch.setattr(migration_cli.os, "fstat", fail_fstat)
-    monkeypatch.setattr(migration_cli.os, "close", fail_close)
-
-    status = migration_cli.main([str(source)])
+    with monkeypatch.context() as patch:
+        patch.setattr(migration_cli.os, "fstat", fail_fstat)
+        patch.setattr(migration_cli.os, "close", fail_close)
+        status = migration_cli.main([str(source)])
     captured = capsys.readouterr()
 
     assert status == 1
@@ -1442,10 +1442,10 @@ def test_cli_directory_verification_close_failure_is_controlled(
             raise OSError("injected directory close failure")
         real_close(descriptor)
 
-    monkeypatch.setattr(migration_cli.os, "fstat", fail_directory_fstat)
-    monkeypatch.setattr(migration_cli.os, "close", fail_close)
-
-    status = migration_cli.main([str(directory), "--check"])
+    with monkeypatch.context() as patch:
+        patch.setattr(migration_cli.os, "fstat", fail_directory_fstat)
+        patch.setattr(migration_cli.os, "close", fail_close)
+        status = migration_cli.main([str(directory), "--check"])
     captured = capsys.readouterr()
 
     assert status == 1
