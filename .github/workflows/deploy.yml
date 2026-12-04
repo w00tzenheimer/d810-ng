@@ -21,6 +21,7 @@ jobs:
         steps:
             - uses: actions/checkout@v4
               with:
+                  ref: ${{ github.event.workflow_run.head_sha || github.sha }}
                   persist-credentials: false
 
             - name: Display version
@@ -77,6 +78,7 @@ jobs:
         steps:
             - uses: actions/checkout@v4
               with:
+                  ref: ${{ github.event.workflow_run.head_sha || github.sha }}
                   persist-credentials: false
 
             - name: Ensure IDA SDK

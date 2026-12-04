@@ -1,4 +1,4 @@
-__version__ = "0.6.6"
+__version__ = "0.6.7"
 
 try:
     from d810.speedups.bootstrap import ensure_speedups_on_path
