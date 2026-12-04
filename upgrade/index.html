@@ -100,25 +100,30 @@
 
 <h1 id="upgrade-from-06x">Upgrade from 0.6.x</h1>
 <p>D-810 ng 1.0 loads projects in Config v2. A v2 project has a non-empty
-<code>additional_configuration.pipeline_v2</code> list. Custom 0.6.x projects using
-<code>ins_rules</code> or <code>blk_rules</code> need offline migration before 1.0 can use them.
-Built-in profiles are available in v2.</p>
+<code>additional_configuration.pipeline_v2</code> list. Enable the bundled v2 profile
+if you used a stock 0.6.x project. Custom projects using <code>ins_rules</code> or
+<code>blk_rules</code> need offline migration or review before 1.0 can use them.</p>
 <ol>
 <li>Find IDA's user directory by running <code>ida_diskio.get_user_idadir()</code> after
    importing <code>ida_diskio</code> in the IDAPython console. The active D-810 project
    files live under <code>cfg/d810</code> inside that directory.</li>
 <li>Close IDA and back up the project directory to a location outside
    <code>cfg/d810</code>. Keep your previous installation available for rollback.</li>
-<li>Use the migration tool from the source tree for the exact 1.0 build you
-   plan to install. Write the converted project to a separate file.</li>
+<li>If you have an unchanged copy of a stock project in <code>cfg/d810</code>, move it
+   outside the active directory after backing it up. A same-name user file
+   takes precedence over the new bundled profile. Apply this step only to
+   copies you have verified are unchanged.</li>
+<li>For each custom project, use the migration tool from the source tree for
+   the exact 1.0 build you plan to install. Write the converted project to a
+   separate file.</li>
 </ol>
 <p><code>sh
    python tools/migrations/migrate_project_config_v2.py \
      /path/to/old-project.json --output /path/to/converted-project.json</code></p>
 <ol>
-<li>Review the converted pipeline and address any migration errors before
-   replacing active project files. A user project with the same filename as
-   a bundled profile takes precedence.</li>
+<li>Review the converted pipeline before replacing any active project files.
+   If the migrator refuses a rule bundle or option, keep the original and
+   use the reported JSON path to review or rebuild that part of the project.</li>
 <li>Install 1.0, reopen IDA, and validate the converted project on a copy of
    a representative database. To roll back, restore both the 0.6.x plugin
    and its original project directory.</li>
