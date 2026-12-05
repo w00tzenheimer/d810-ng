@@ -216,5 +216,11 @@ jobs:
                   if [[ "$RELEASE_PRERELEASE" == true ]]; then
                     flags+=(--prerelease)
                   fi
+                  notes_file="user-guide/releases/$RELEASE_VERSION.md"
+                  if [[ -f "$notes_file" ]]; then
+                    flags+=(--notes-file "$notes_file")
+                  else
+                    flags+=(--generate-notes)
+                  fi
                   gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-                    --title "$RELEASE_TAG" --verify-tag --generate-notes "${flags[@]}"
+                    --title "$RELEASE_TAG" --verify-tag "${flags[@]}"

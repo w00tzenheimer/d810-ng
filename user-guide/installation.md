@@ -12,11 +12,10 @@ print(sys.executable)
 
 ## Install with HCLI
 
-When the 1.0 release is available in the Hex-Rays community repository,
-install it with HCLI and restart IDA.
+Install 1.0.0 from the GitHub archive with HCLI, then restart IDA.
 
 ```sh
-hcli plugin install d810-ng
+hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip
 ```
 
 HCLI installs the plugin and resolves the matching version of `d810-ng` from
@@ -46,5 +45,5 @@ python -m d810.speedups.install
 ```
 
 The second command builds and verifies native speedups for the editable
-checkout. See the [source installation notes](https://github.com/w00tzenheimer/d810-ng/blob/47add7e8a6aba43696b98ea23aa318d11b470a57/README.md#install-from-source)
+checkout. See the [source installation notes](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.0/README.md#install-from-source)
 for the compiler and SDK setup. Restart IDA after changing the installation.

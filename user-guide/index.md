@@ -6,8 +6,7 @@ representation. Its passes simplify mixed Boolean-arithmetic expressions,
 fold and propagate constants, and recover control flow from flattened
 dispatchers.
 
-This guide previews the 1.0 series. For the current public release, see
-the [latest release on GitHub](https://github.com/w00tzenheimer/d810-ng/releases/latest).
+This guide covers D-810 ng 1.0. Start with the [1.0.0 release notes](releases/1.0.0.md).
 
 - [Install D-810 ng](installation.md) and check your IDAPython version.
 - [Run your first decompilation](first-session.md) with the default project.

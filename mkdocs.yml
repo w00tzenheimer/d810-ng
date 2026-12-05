@@ -10,4 +10,5 @@ nav:
   - Installation: installation.md
   - First session: first-session.md
   - Upgrade from 0.6.x: upgrade.md
+  - Release 1.0.0: releases/1.0.0.md
   - Support and sponsorship: support.md

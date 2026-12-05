@@ -10,10 +10,10 @@ an IDA project or a single function.
 - [Install D-810 ng](user-guide/installation.md)
 - [Deobfuscate your first function](user-guide/first-session.md)
 - [Upgrade from 0.6.x](user-guide/upgrade.md)
-- [Read the 1.0 documentation preview](https://w00tzenheimer.github.io/d810-ng/)
+- [Read the 1.0 documentation](https://w00tzenheimer.github.io/d810-ng/)
 
 The 1.0 series requires Python 3.11 or later and uses Config v2 for project
-files. See the [0.6.6 README](https://github.com/w00tzenheimer/d810-ng/blob/v0.6.6/README.md)
+files. See the [0.6.7 README](https://github.com/w00tzenheimer/d810-ng/blob/v0.6.7/README.md)
 for the previous release's installation instructions and compatibility requirements.
 
 ## Commercial support and sponsorship
@@ -478,13 +478,13 @@ normal use, or an editable source checkout for development.
 
 ### Install with HCLI
 
-Once the 1.0 release is available in the Hex-Rays community repository, use
-the normal plugin-repository path:
+To install 1.0.0 directly from its GitHub archive, run:
 
 ```bash
-hcli plugin install d810-ng
+hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip
 ```
 
+See the [upgrade guide](user-guide/upgrade.md) if you have a 0.6.x installation.
 The plugin manifest pins `d810-ng` to the matching version on PyPI.
 The wheel supplies the native speedups for IDA's Python ABI and host platform.
 See the [HCLI plugin documentation](https://hcli.docs.hex-rays.com/user-guide/plugin-manager/)
@@ -507,10 +507,8 @@ Run this command with IDA's Python, not a system Python. It does not recompile
 an immutable installed wheel. If solver support is installed or changes,
 restart IDA before using D-810.
 
-The local Docker installation proof covers one target only: Linux ARM64,
-CPython 3.13, and IDA 9.4. The release matrix remains responsible for Linux
-x86-64, Windows x86-64, macOS x86-64, macOS ARM64, and CPython 3.11 through
-3.13.
+The release builds native wheels for CPython 3.11 through 3.13 on Linux
+x86-64, Windows x86-64, macOS x86-64, and macOS ARM64.
 
 ### Install from source
 

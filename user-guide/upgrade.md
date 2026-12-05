@@ -26,10 +26,16 @@ if you used a stock 0.6.x project. Custom projects using `ins_rules` or
 5. Review the converted pipeline before replacing any active project files.
    If the migrator refuses a rule bundle or option, keep the original and
    use the reported JSON path to review or rebuild that part of the project.
-6. Install 1.0, reopen IDA, and validate the converted project on a copy of
-   a representative database. To roll back, restore both the 0.6.x plugin
-   and its original project directory.
+6. Upgrade the HCLI installation to 1.0.0.
 
-See the [full migration guide](https://github.com/w00tzenheimer/d810-ng/blob/47add7e8a6aba43696b98ea23aa318d11b470a57/migrate_v1_to_v2.md)
+   ```sh
+   hcli plugin install --upgrade https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip
+   ```
+
+7. Reopen IDA and validate the converted project on a copy of a representative
+   database. To roll back, restore the 0.6.x plugin and its original project
+   directory.
+
+See the [full migration guide](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.0/migrate_v1_to_v2.md)
 for auditing stock overrides, previewing changes, and replacing files on
 macOS, Linux, and Windows.

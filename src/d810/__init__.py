@@ -1,5 +1,5 @@
 #: Use the canonical PEP 440 version in both package and plugin metadata.
-__version__ = "1.0.0rc1"
+__version__ = "1.0.0"
 
 try:
     from d810.speedups.bootstrap import ensure_speedups_on_path
