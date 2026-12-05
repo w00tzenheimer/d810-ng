@@ -47,6 +47,9 @@
                                 <a href="../upgrade/" class="nav-link">Upgrade from 0.6.x</a>
                             </li>
                             <li class="nav-item">
+                                <a href="../releases/1.0.0/" class="nav-link">Release 1.0.0</a>
+                            </li>
+                            <li class="nav-item">
                                 <a href="../support/" class="nav-link">Support and sponsorship</a>
                             </li>
                         </ul>
@@ -115,9 +118,8 @@ print(sys.version)
 print(sys.executable)
 </code></pre>
 <h2 id="install-with-hcli">Install with HCLI</h2>
-<p>When the 1.0 release is available in the Hex-Rays community repository,
-install it with HCLI and restart IDA.</p>
-<pre><code class="language-sh">hcli plugin install d810-ng
+<p>Install 1.0.0 from the GitHub archive with HCLI, then restart IDA.</p>
+<pre><code class="language-sh">hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip
 </code></pre>
 <p>HCLI installs the plugin and resolves the matching version of <code>d810-ng</code> from
 PyPI into IDA's Python environment. The managed installer requires a
@@ -139,7 +141,7 @@ the Python interpreter configured for IDAPython.</p>
 python -m d810.speedups.install
 </code></pre>
 <p>The second command builds and verifies native speedups for the editable
-checkout. See the <a href="https://github.com/w00tzenheimer/d810-ng/blob/47add7e8a6aba43696b98ea23aa318d11b470a57/README.md#install-from-source">source installation notes</a>
+checkout. See the <a href="https://github.com/w00tzenheimer/d810-ng/blob/v1.0.0/README.md#install-from-source">source installation notes</a>
 for the compiler and SDK setup. Restart IDA after changing the installation.</p></div>
             </div>
         </div>

@@ -2,22 +2,26 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
          <loc>https://w00tzenheimer.github.io/d810-ng/</loc>
-         <lastmod>2026-12-04</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://w00tzenheimer.github.io/d810-ng/first-session/</loc>
-         <lastmod>2026-12-04</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://w00tzenheimer.github.io/d810-ng/installation/</loc>
-         <lastmod>2026-12-04</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://w00tzenheimer.github.io/d810-ng/support/</loc>
-         <lastmod>2026-12-04</lastmod>
+         <lastmod>2026-12-05</lastmod>
     </url>
     <url>
          <loc>https://w00tzenheimer.github.io/d810-ng/upgrade/</loc>
-         <lastmod>2026-12-04</lastmod>
+         <lastmod>2026-12-05</lastmod>
+    </url>
+    <url>
+         <loc>https://w00tzenheimer.github.io/d810-ng/releases/1.0.0/</loc>
+         <lastmod>2026-12-05</lastmod>
     </url>
 </urlset>
