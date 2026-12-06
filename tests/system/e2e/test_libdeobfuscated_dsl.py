@@ -27,6 +27,7 @@ import idaapi
 import ida_bytes
 import ida_frame
 import ida_funcs
+import ida_gdl
 import ida_name
 import ida_ua
 import idc
@@ -276,7 +277,25 @@ def _assert_hash_bound_route_certification(
         function_ea=function_ea,
         diagnostics_db=diagnostics_db,
     )
-    result = evaluate_fixture_semantics(reference, recovered)
+    native_function = ida_funcs.get_func(function_ea)
+    assert native_function is not None and native_function.start_ea == function_ea
+    native_blocks = tuple(
+        (block.start_ea, block.end_ea) for block in ida_gdl.FlowChart(native_function)
+    )
+    native_target_blocks = {}
+    for transition in (*reference.transitions, *recovered.transitions):
+        for rva in transition.target_rvas:
+            ea = function_ea + rva - reference.entry_rva
+            if not ida_bytes.is_code(ida_bytes.get_full_flags(ea)):
+                continue
+            entries = {start for start, end in native_blocks if start <= ea < end}
+            if len(entries) == 1:
+                native_target_blocks[rva] = (
+                    reference.entry_rva + entries.pop() - function_ea
+                )
+    result = evaluate_fixture_semantics(
+        reference, recovered, native_target_blocks=native_target_blocks
+    )
     assert result.passed, (
         function,
         tuple((item.code, item.detail) for item in result.blockers),

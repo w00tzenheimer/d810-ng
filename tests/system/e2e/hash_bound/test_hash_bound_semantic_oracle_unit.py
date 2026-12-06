@@ -127,6 +127,40 @@ def test_wrong_target_fails(
     assert "transition_target_mismatch" in _blocker_codes(reference, damaged)
 
 
+@pytest.mark.parametrize(
+    ("origin_rvas", "native_blocks", "passed"),
+    [
+        ((0x1030,), {0x1040: 0x1030, 0x1044: 0x1030}, True),
+        ((), {0x1040: 0x1030, 0x1044: 0x1030}, False),
+        ((0x1030,), {0x1040: 0x1030, 0x1044: 0x1044}, False),
+        ((0x1030,), {0x1040: 0x1030}, False),
+    ],
+    ids=[
+        "same-proven-entry",
+        "missing-origin-proof",
+        "different-block",
+        "unmapped-target",
+    ],
+)
+def test_shifted_target_requires_the_same_proven_native_entry(
+    reference, recovered, origin_rvas, native_blocks, passed
+) -> None:
+    shifted = replace(
+        recovered.transitions[0], target_rvas=(0x1044,), target_owner_rvas=origin_rvas
+    )
+    recovered = replace(recovered, transitions=(shifted, recovered.transitions[1]))
+
+    result = evaluate_fixture_semantics(
+        reference, recovered, native_target_blocks=native_blocks
+    )
+
+    assert result.passed is passed
+    diff = next(
+        diff for diff in result.transition_diffs if diff.key == shifted.partition
+    )
+    assert diff.certified_native_target is passed
+
+
 def test_explicit_two_leg_handoff_preserves_expected_terminal_target(
     reference: FixtureReference, recovered: RecoveredSemantics
 ) -> None:

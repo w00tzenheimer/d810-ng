@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from d810.core.typing import Iterable
+from d810.core.typing import Iterable, Mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +21,7 @@ class Transition:
     predecessor_eas: tuple[int, ...]
     constraints: tuple[str, ...]
     target_rvas: tuple[int, ...]
+    target_owner_rvas: tuple[int, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,10 +92,15 @@ class SemanticDiff:
     expected: object
     observed: object
     certified_handoff: bool = False
+    certified_native_target: bool = False
 
     @property
     def matches(self) -> bool:
-        return self.expected == self.observed or self.certified_handoff
+        return (
+            self.expected == self.observed
+            or self.certified_handoff
+            or self.certified_native_target
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +139,20 @@ def _route_transition(
     )
     width = max(8, ((state_constant.bit_length() + 3) // 4))
     state_text = f"0x{state_constant:0{width}X}"
+    target_owner_rvas = ()
+    if (
+        len(destinations) == 1
+        and getattr(getattr(proof, "shape", None), "value", None) == "direct"
+    ):
+        destination = destinations[0]
+        identity = getattr(destination, "target_identity", None)
+        if destination.target_anchor_ea in getattr(
+            identity, "exact_instruction_eas", ()
+        ):
+            target_owner_rvas = tuple(
+                entry_rva + interval.start_ea - function_ea
+                for interval in identity.native_ranges.intervals
+            )
     return Transition(
         # Proof kind is a recovery strategy, not semantic partition identity.
         # Bootstrap and assignment witnesses can describe the same transition.
@@ -140,6 +160,7 @@ def _route_transition(
         predecessor_eas=(source_rva,),
         constraints=(f"selector_state == {state_text}",),
         target_rvas=target_rvas,
+        target_owner_rvas=target_owner_rvas,
     )
 
 
@@ -282,6 +303,11 @@ def recovered_semantics_from_proposals(
         if previous is not None and previous != transition:
             conflicting_partitions.add(transition.partition)
             continue
+        if (
+            previous is not None
+            and previous.target_owner_rvas != transition.target_owner_rvas
+        ):
+            transition = replace(transition, target_owner_rvas=())
         by_partition[transition.partition] = transition
     for partition in sorted(conflicting_partitions):
         by_partition.pop(partition, None)
@@ -401,6 +427,8 @@ def _add_blocker(blockers: list[SemanticBlocker], code: str, detail: str) -> Non
 def evaluate_fixture_semantics(
     reference: FixtureReference,
     recovered: RecoveredSemantics,
+    *,
+    native_target_blocks: Mapping[int, int] | None = None,
 ) -> SemanticOracleResult:
     blockers: list[SemanticBlocker] = []
     transition_diffs: list[SemanticDiff] = []
@@ -450,6 +478,7 @@ def evaluate_fixture_semantics(
         expected = expected_transitions.get(partition)
         observed = observed_transitions.get(partition)
         handoff_certified = False
+        native_target_certified = False
         if expected is not None and observed is not None:
             matching_handoffs = tuple(
                 handoff
@@ -470,12 +499,29 @@ def evaluate_fixture_semantics(
                 and expected_next.target_rvas == handoff.final_target_rvas
             )
             handoff_certified = len(matching_handoffs) == 1
+            if (
+                native_target_blocks is not None
+                and expected.predecessor_eas == observed.predecessor_eas
+                and expected.constraints == observed.constraints
+                and expected.target_rvas != observed.target_rvas
+                and len(expected.target_rvas) == len(observed.target_rvas) == 1
+            ):
+                expected_entry = native_target_blocks.get(expected.target_rvas[0])
+                observed_entry = native_target_blocks.get(observed.target_rvas[0])
+                # An optimized block may keep a later instruction as its anchor.
+                # Its committed target identity must still contain the exact
+                # native block entry shared by both instruction heads.
+                native_target_certified = (
+                    expected_entry == observed_entry
+                    and observed_entry in observed.target_owner_rvas
+                )
         transition_diffs.append(
             SemanticDiff(
                 key=partition,
                 expected=expected,
                 observed=observed,
                 certified_handoff=handoff_certified,
+                certified_native_target=native_target_certified,
             )
         )
         if expected is None:
@@ -501,7 +547,11 @@ def evaluate_fixture_semantics(
                 "transition_partition_mismatch",
                 f"partition {partition!r} has different predecessor/path evidence",
             )
-        if expected.target_rvas != observed.target_rvas and not handoff_certified:
+        if (
+            expected.target_rvas != observed.target_rvas
+            and not handoff_certified
+            and not native_target_certified
+        ):
             _add_blocker(
                 blockers,
                 "transition_target_mismatch",
