@@ -47,3 +47,17 @@ python -m d810.speedups.install
 The second command builds and verifies native speedups for the editable
 checkout. See the [source installation notes](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.0/README.md#install-from-source)
 for the compiler and SDK setup. Restart IDA after changing the installation.
+
+## Check the installation in IDA
+
+Open a database, confirm **F5** produces pseudocode, then press
+**Ctrl+Shift+D**. Look for the configuration panel and a project name
+in **Config**. Check the version printed in the IDA output window.
+
+If the title says **SPEEDUPS UNAVAILABLE**, the native extensions did
+not load. A source checkout can still display the UI in this state.
+For an HCLI installation, check the wheel against the interpreter and
+architecture used by IDA. A working Python in your terminal alone doesn't
+confirm the IDA environment.
+
+Continue to [your first comparison](first-session.md).

@@ -1,0 +1,7 @@
+/* Let the two Compare tabs use the full reading width on narrow screens. */
+table:has(img) { table-layout: fixed; }
+table:has(img) img { width: 100%; height: auto; margin: 0; }
+@media (max-width: 700px) {
+  table:has(img) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+  table:has(img) :is(tbody, tr, td) { display: block; width: 100%; }
+}

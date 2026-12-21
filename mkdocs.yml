@@ -5,10 +5,18 @@ repo_url: https://github.com/w00tzenheimer/d810-ng
 repo_name: w00tzenheimer/d810-ng
 docs_dir: user-guide
 theme: mkdocs
+edit_uri: edit/main/user-guide/
+extra_css:
+  - guide.css
+markdown_extensions:
+  - tables
 nav:
   - Overview: index.md
-  - Installation: installation.md
-  - First session: first-session.md
-  - Upgrade from 0.6.x: upgrade.md
-  - Release 1.0.0: releases/1.0.0.md
-  - Support and sponsorship: support.md
+  - Get started:
+      - Installation: installation.md
+      - First session: first-session.md
+  - Projects and recipes: workbench.md
+  - Releases:
+      - Upgrade from 0.6.x: upgrade.md
+      - Release 1.0.0: releases/1.0.0.md
+  - Support: support.md

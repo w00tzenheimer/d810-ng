@@ -1,17 +1,29 @@
-# D-810 ng
+# D-810 ng for Hex-Rays
 
-D-810 ng is an IDA Pro plugin for simplifying obfuscated code during Hex-Rays
-decompilation. It works on microcode, the decompiler's intermediate
-representation. Its passes simplify mixed Boolean-arithmetic expressions,
-fold and propagate constants, and recover control flow from flattened
-dispatchers.
+D-810 ng runs passes on Hex-Rays microcode as IDA decompiles a function.
+It can simplify arithmetic, propagate constants and recover control flow
+from flattened dispatchers.
 
-This guide covers D-810 ng 1.0. Start with the [1.0.0 release notes](releases/1.0.0.md).
+## What changed in this function?
 
-- [Install D-810 ng](installation.md) and check your IDAPython version.
-- [Run your first decompilation](first-session.md) with the default project.
-- [Upgrade from 0.6.x](upgrade.md) and migrate your custom project files.
-- [Report a problem or discuss commercial support](support.md).
+The same function is open in both tabs of the IDA 9.4 comparison dialog.
+The original expression computes an addition with XOR, AND and a multiply.
+The instruction-only project reduces it to `a1 + a2`.
 
-The project is available under the
-[GNU Affero General Public License v3.0](https://github.com/w00tzenheimer/d810-ng/blob/main/LICENSE).
+| Native Hex-Rays | D-810 ng 1.0.0 |
+| --- | --- |
+| [![Native return expression](images/native.png)](images/native.png) | [![Simplified addition](images/simplified.png)](images/simplified.png) |
+
+[Reproduce this comparison](first-session.md) with a small C program.
+Select a screenshot to view it at full size.
+
+## Where to start
+
+- **New installation** — [Check the Python and IDA requirements](installation.md).
+- **One function needs different passes** — [Try a recipe](workbench.md#try-one-change-on-one-function) without changing ordinary F5.
+- **Several functions need the same change** — [Edit a project](workbench.md#edit-a-project).
+- **Coming from 0.6.x** — [Back up and migrate your projects](upgrade.md).
+- **Working without the GUI** — [Use the headless Python API](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.0/HEADLESS.md).
+
+[Release notes](releases/1.0.0.md) · [Support and sponsorship](support.md) ·
+[GNU Affero General Public License v3.0](https://github.com/w00tzenheimer/d810-ng/blob/main/LICENSE)
