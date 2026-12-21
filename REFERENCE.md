@@ -445,7 +445,8 @@ normal use, or an editable source checkout for development.
 
 ### Install with HCLI
 
-To install 1.0.0 directly from its GitHub archive, run:
+Start with the [1.0.0 environment and startup checks](user-guide/installation.md#install-with-hcli).
+The archive command alone left Z3 and configuration files missing on macOS ARM64.
 
 ```bash
 hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip

@@ -32,7 +32,7 @@ if you used a stock 0.6.x project. Custom projects using `ins_rules` or
    hcli plugin install --upgrade https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip
    ```
 
-7. Reopen IDA and validate the converted project on a copy of a representative
+7. Complete the [1.0.0 Z3 and configuration checks](installation.md#version-100-on-macos-arm64), then reopen IDA and validate the converted project on a copy of a representative
    database. To roll back, restore the 0.6.x plugin and its original project
    directory.
 

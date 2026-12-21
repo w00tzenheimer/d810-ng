@@ -31,16 +31,13 @@ In this IDA 9.4 run, the instruction-only project applied
 
 ## Installation
 
-You need IDA Pro, a Hex-Rays decompiler for your target and **Python 3.11 or later**
-inside IDA. The 1.0.0 release targets CPython 3.11 through 3.13 on Linux
-x86-64, Windows x86-64 and macOS Intel or Apple Silicon.
+For the 1.0.0 wheels, use IDA Pro 9.x with Hex-Rays and CPython 3.11–3.13.
+Run `hcli ida python doctor` to check the environment IDA uses.
 
-```sh
-hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip
-```
+**Installing 1.0.0?** Follow the [HCLI installation and startup checks](user-guide/installation.md#install-with-hcli).
+On a clean macOS ARM64 install, HCLI reported success but IDA still needed
+Z3 and configuration files missing from the wheel.
 
-Restart IDA. HCLI installs the matching native wheel.
-[Check compatibility](user-guide/installation.md) before changing Python.
 If you have 0.6.x projects, [back them up and migrate them to Config v2](user-guide/upgrade.md)
 before upgrading. The [0.6.7 README](https://github.com/w00tzenheimer/d810-ng/blob/v0.6.7/README.md)
 covers the previous release.
@@ -51,6 +48,13 @@ Follow the [source build instructions](REFERENCE.md#install-from-source)
 for an editable checkout, compiler requirements and native extension checks.
 The [optional e-graph provider](REFERENCE.md#dsl-and-rule-verification) is
 packaged separately as `d810-egglog`.
+
+### Cython speedups
+
+Thanks to [Mahmoud Abdelkader (@mahmoudimus)](https://mahmoudimus.com) for
+D-810’s Cython speedups. The native modules accelerate AST processing and
+pattern matching. Mahmoud describes the approach in
+[IDA Pro and Cython: Super-charging the Work-horse of Reverse Engineering](https://mahmoudimus.com/blog/2025/08/ida-pro-and-cython-super-charging-the-work-horse-of-reverse-engineering/).
 
 ## Using D-810 ng
 
