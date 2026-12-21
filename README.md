@@ -101,6 +101,9 @@ GitHub Pages serves the generated site from `gh-pages`.
 
 ## Commercial support and sponsorship
 
+Thanks to [RubberDucking](https://rubberducking.xyz/) for sponsoring our work
+and partially funding D-810 ng development.
+
 We offer commercial support and sponsored development for D-810 ng.
 Contact [the maintainers](mailto:mabdelkader@gmail.com) to discuss a
 commercial engagement or sponsoring ongoing maintenance and feature work.
