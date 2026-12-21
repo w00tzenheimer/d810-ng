@@ -31,7 +31,8 @@ In this IDA 9.4 run, the instruction-only project applied
 
 ## Installation
 
-For the 1.0.0 wheels, use IDA Pro 9.x with Hex-Rays and CPython 3.11–3.13.
+D-810 ng requires IDA Pro 9.x with Hex-Rays and **Python 3.11 or later**.
+The published 1.0.0 wheels cover CPython 3.11 through 3.13.
 Run `hcli ida python doctor` to check the environment IDA uses.
 
 **Installing 1.0.0?** Follow the [HCLI installation and startup checks](user-guide/installation.md#install-with-hcli).
