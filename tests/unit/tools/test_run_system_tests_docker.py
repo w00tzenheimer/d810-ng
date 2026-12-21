@@ -5458,3 +5458,21 @@ def test_local_runner_mounts_docker_managed_temporary_storage(
     assert not any(
         line.startswith("run-arg /tmp/d810-test-tmp.") for line in calls
     )
+
+
+@pytest.mark.parametrize("no_cython", ["0", "1"])
+def test_shards_probe_shared_native_outputs_without_cleaning_or_rebuilding(
+    tmp_path: Path, no_cython: str
+) -> None:
+    result, calls = _run(tmp_path, "system", "--shards", "3", no_cython=no_cython)
+    assert result.returncode == 0, result.stderr
+    prewarm, = [call for call in _runs(calls) if "shards-prewarm" in call]
+    assert "find src/d810/speedups" in prewarm
+    assert ("D810_BUILD_SPEEDUPS=1" in prewarm) == (no_cython == "0")
+    shards = _batcher_runs(calls)
+    assert len(shards) == 3
+    for command in shards:
+        assert "find src/d810/speedups" not in command
+        assert "D810_BUILD_SPEEDUPS=1" not in command
+        assert "inspect_native_extensions" in command
+        assert ("refusing to run the tests" in command) == (no_cython == "0")

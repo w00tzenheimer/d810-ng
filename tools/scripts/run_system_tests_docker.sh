@@ -2281,7 +2281,6 @@ SETUP_CMD="$LLVM_OPT_SETUP${LLVM_OPT_SETUP:+ && }export $ENV_IDA $ENV_PYTHON $EN
 if [ -n "$EXTENSION_SETUP" ]; then
   SETUP_CMD="$SETUP_CMD && $(_stage_guard "$EXTENSION_SETUP" extensions)"
 fi
-SETUP_CMD="$SETUP_CMD && $(_stage_guard "$SPEEDUPS_BUILD_CMD" native-extension-build)"
 
 # Remote runs mirror the read-only SMB source into the writable work volume.
 # The mirror is exact: the destination is emptied first (except the .tmp mount)
@@ -2321,6 +2320,11 @@ echo \"[artifacts] staged \$RUN_LOGS -> \$STAGE_DEST in \$((\$(date +%s)-\$__sta
   fi
   SETUP_CMD="$(_stage_guard "$REMOTE_SYNC_CMD" source-sync) && $(_stage_guard "$REMOTE_STAGING_CMD" artifact-staging) && $SETUP_CMD"
 fi
+
+# Native builds write in-place to the shared /work checkout. Keep the
+# container-local environment and dependency setup in both paths.
+CONTAINER_SETUP_CMD="$SETUP_CMD"
+SETUP_CMD="$SETUP_CMD && $(_stage_guard "$SPEEDUPS_BUILD_CMD" native-extension-build)"
 
 # Safely reassemble an array of args into a string suitable for embedding in
 # a bash -c command that gets re-parsed by another shell (e.g. inside the
@@ -2496,12 +2500,18 @@ if [ "$CMD" = "system" ]; then
   # would otherwise race on is done once, first, by a prewarm container that
   # runs SETUP_CMD and no tests: the remote /work mirror (which starts with
   # `rm -rf`), the editable install's egg-info, the CoBRA cache volume and any
-  # native build. After it, every shard's SETUP_CMD finds the sync sentinel and
-  # the runtime probe already satisfied and short-circuits.
+  # native build. Never clean or rebuild generated files in a concurrent
+  # shard. Each shard still checks the extensions in its own interpreter.
   [ -n "$DUMP_OUT" ] && mkdir -p "${WORK_DIR}/.tmp"
   echo "[shards] $SYSTEM_SHARDS concurrent containers, ${DOCKER_MEMORY} each; plan=$SYSTEM_PLAN"
   echo "[shards] prewarming dependency setup once (shards-prewarm) before any shard starts"
   run_bash "$SETUP_CMD && echo '[shards-prewarm] setup complete'"
+
+  SHARD_PROBE="$SPEEDUPS_PROBE_TOLERANT"
+  if [ "$NO_CYTHON" = "0" ] || [ "$CYTHON_PROFILE" = "1" ]; then
+    SHARD_PROBE="$SPEEDUPS_PROBE_REQUIRED"
+  fi
+  SETUP_CMD="$CONTAINER_SETUP_CMD && $(_stage_guard "$SHARD_PROBE" native-extension-probe)"
 
   SHARD_PIDS=()
   SHARD_IDS=()
