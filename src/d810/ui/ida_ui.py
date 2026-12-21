@@ -1040,7 +1040,9 @@ class D810ConfigForm_t(ida_kernwin.PluginForm):
         self._status_indicator = QtWidgets.QLabel()
         self._status_indicator.setFixedSize(20, 20)
         self._status_indicator.setToolTip("D810 is stopped")
+        self._engine_state = QtWidgets.QLabel("Stopped")
         config_row.addWidget(self._status_indicator)
+        config_row.addWidget(self._engine_state)
 
         self._diagnostics_capture_indicator = QToolButton()
         self._diagnostics_capture_indicator.setAutoRaise(True)
@@ -1244,14 +1246,15 @@ class D810ConfigForm_t(ida_kernwin.PluginForm):
 
         self.btn_engine_overflow = QToolButton()
         configure_overflow_menu_button(self.btn_engine_overflow)
-        self.btn_engine_overflow.setText("...")
+        self.btn_engine_overflow.setText("More")
         self.btn_engine_overflow.setToolTip("Configuration, loggers, profiling, tests")
         self.btn_engine_overflow.setPopupMode(QToolButton.InstantPopup)
         self.btn_engine_overflow.setMenu(self._engine_menu)
         engine_layout.addWidget(self.btn_engine_overflow)
 
         # Status is now shown via the circle indicator in the header row
-        self._update_status(loaded=False)
+        manager = getattr(self.state, "manager", None)
+        self._update_status(loaded=bool(getattr(manager, "started", False)))
         self._update_diagnostics_capture_indicator()
 
         # =====================================================================
@@ -1309,6 +1312,9 @@ class D810ConfigForm_t(ida_kernwin.PluginForm):
         if self._status_indicator is None:
             logger.debug("Cannot update status indicator: widget not created yet")
             return
+        self._engine_state.setText("Running" if loaded else "Stopped")
+        self.btn_start.setEnabled(not loaded)
+        self.btn_stop.setEnabled(loaded)
         if loaded:
             self._status_indicator.setPixmap(
                 _config_action_icon("status-running").pixmap(QtCore.QSize(16, 16))

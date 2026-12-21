@@ -345,3 +345,15 @@ def test_canvas_add_candidates_reject_unknown_stages() -> None:
         assert exc.code == "unknown-stage"
     else:
         raise AssertionError("unknown canvas stages must be rejected")
+
+
+def test_recipe_option_summary_keeps_long_lists_out_of_inspector():
+    from d810.ui.workbench_recipe_logic import recipe_option_summary
+
+    assert recipe_option_summary('{"transforms":["a","b"],"limit":4}') == "transforms (2), limit"
+    assert recipe_option_summary(
+        '{"contract":{"version":1},"options":{"transforms":["a","b"]}}'
+    ) == "transforms (2)"
+    assert recipe_option_summary("{}") == "Default options"
+    assert recipe_option_summary("invalid") == "Invalid JSON"
+    assert recipe_option_summary("[]") == "Expected an options object"

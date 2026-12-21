@@ -75,7 +75,7 @@ Use **Stop** to disable the hooks. This first example needs no IDB preparation.
 | Change the pipeline used by ordinary F5 | **Edit pipeline...** in the configuration panel. Save a new project and select it. |
 | Run the same project from Python | [Headless API and lifecycle](HEADLESS.md) |
 
-[![Recipe Composer filtered to MBA passes, with the draft order in the middle and selected pass details on the right](user-guide/images/compose.png)](user-guide/images/compose.png)
+[![Recipe Composer filtered to MBA passes, with an ordered draft and pass details below](user-guide/images/compose.png)](user-guide/images/compose.png)
 
 [Walk through the workbench](user-guide/workbench.md) to inspect evidence,
 edit a draft and decide what to save. A saved recipe runs on explicit request.

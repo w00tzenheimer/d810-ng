@@ -316,6 +316,23 @@ def project_catalog_rows(
     )
 
 
+def recipe_option_summary(config_json: str) -> str:
+    """Name the configured fields without expanding transform lists."""
+    try:
+        options = json.loads(config_json)
+    except ValueError:
+        return "Invalid JSON"
+    if not isinstance(options, dict):
+        return "Expected an options object"
+    options = options.get("options", options)
+    if not isinstance(options, dict):
+        return "Expected an options object"
+    return ", ".join(
+        f"{key} ({len(value)})" if isinstance(value, (list, dict)) else key
+        for key, value in options.items()
+    ) or "Default options"
+
+
 def project_draft_rows(
     draft: PipelineRecipeDraft,
     validation: RecipeValidation,

@@ -39,14 +39,17 @@ those values while an arithmetic pass successfully simplifies a function.
 
 ## Try one change on one function
 
-Select **Recipe**. The left pane lists registered passes and transforms.
-The middle pane is the draft in execution order. Selecting a row shows its
-details on the right. Here the search is narrowed to `mba` and the selected
-draft pass is `mba-simplify`.
+Select **Recipe**. Search **Available passes** by name or transform. Select a
+pass and choose **Add to draft** to append it. **Draft** runs from top to
+bottom. In a [narrow dock](images/narrow.png) it appears below the catalog.
+
+Select a draft row to see its diagnostics and option counts. **Show JSON**
+reveals the exact configuration. Here the search is narrowed to `mba` and
+the selected draft pass is `mba-simplify`.
 
 [![Recipe Composer with the catalog filtered to mba and mba-simplify selected in the ordered draft](images/compose.png)](images/compose.png)
 
-1. In the middle pane select `mba-simplify` and use **Enable / disable**.
+1. In **Draft**, select `mba-simplify` and choose **Disable**.
    Filtering the catalog alone leaves the draft unchanged.
 2. Select **Analyze recipe**. Read any preflight diagnostics. A ready draft
    can run, but only a decompilation tells you what it changes.

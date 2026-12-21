@@ -14,6 +14,7 @@ from d810.ui.workbench_recipe_logic import (
     project_draft_rows,
     project_recipe_strategy,
     recipe_action_states,
+    recipe_option_summary,
     should_accept_recipe_result,
     state_cff_minimum_constant_from_config_json,
 )
@@ -39,6 +40,55 @@ if IDA_AVAILABLE:
             return int(QtCore.Qt.ItemDataRole.UserRole)
         except AttributeError:
             return int(QtCore.Qt.UserRole)
+
+    class _ActionStrip(QtWidgets.QWidget):
+        """Wrap the action groups only when their native labels need it."""
+
+        def __init__(self, groups):
+            super().__init__()
+            self.box = QtWidgets.QVBoxLayout(self)
+            self.box.setContentsMargins(0, 0, 0, 0)
+            self.box.setSpacing(4)
+            self.groups = []
+            for buttons in groups:
+                row = QtWidgets.QHBoxLayout()
+                row.setSpacing(4)
+                row.addStretch()
+                for button in buttons:
+                    row.addWidget(button)
+                self.groups.append(row)
+                self.box.addLayout(row)
+
+        def resizeEvent(self, event):
+            direction = QtWidgets.QBoxLayout.Direction
+            needed = (
+                sum(row.minimumSize().width() for row in self.groups)
+                + self.box.spacing()
+            )
+            self.box.setDirection(
+                direction.LeftToRight
+                if event.size().width() >= needed
+                else direction.TopToBottom
+            )
+            super().resizeEvent(event)
+
+        def minimumSizeHint(self):
+            return QtCore.QSize(
+                max(row.minimumSize().width() for row in self.groups),
+                self.box.minimumSize().height(),
+            )
+
+    class _RecipeSplitter(QtWidgets.QSplitter):
+        def resizeEvent(self, event):
+            orientation = QtCore.Qt.Orientation
+            target = (
+                orientation.Vertical
+                if event.size().width() < 760
+                else orientation.Horizontal
+            )
+            if self.orientation() != target:
+                self.setOrientation(target)
+            super().resizeEvent(event)
 
     class WorkbenchRecipePanel(ida_kernwin.PluginForm):
         """Companion dock whose policy and mutations remain service-owned."""
@@ -83,9 +133,7 @@ if IDA_AVAILABLE:
                 self.sort_combo.addItem(label)
 
             self.catalog_model = QtGui.QStandardItemModel()
-            self.catalog_model.setHorizontalHeaderLabels(
-                ["Registered pass / owned transform", "Contract summary"]
-            )
+            self.catalog_model.setHorizontalHeaderLabels(["Available passes"])
             self.catalog_tree = QtWidgets.QTreeView()
             self.catalog_tree.setModel(self.catalog_model)
             self.catalog_tree.setRootIsDecorated(True)
@@ -95,7 +143,7 @@ if IDA_AVAILABLE:
 
             self.draft_model = QtGui.QStandardItemModel()
             self.draft_model.setHorizontalHeaderLabels(
-                ["Order", "Enabled", "Status", "Stable pass ID"]
+                ["#", "State", "Preflight", "Pass"]
             )
             self.draft_tree = QtWidgets.QTreeView()
             self.draft_tree.setModel(self.draft_model)
@@ -110,7 +158,7 @@ if IDA_AVAILABLE:
 
             self.edit_buttons: dict[str, typing.Any] = {}
             for action_id, label in (
-                ("add", "Add"),
+                ("add", "Add to draft"),
                 ("remove", "Remove"),
                 ("toggle", "Enable / disable"),
                 ("up", "Move up"),
@@ -134,6 +182,8 @@ if IDA_AVAILABLE:
             self.catalog_tree.selectionModel().currentChanged.connect(
                 self._catalog_selection_changed
             )
+            self.draft_tree.clicked.connect(self._draft_selection_changed)
+            self.catalog_tree.clicked.connect(self._catalog_selection_changed)
             self.draft_tree.selectionModel().currentChanged.connect(
                 self._draft_selection_changed
             )
@@ -153,56 +203,93 @@ if IDA_AVAILABLE:
             self.action_buttons["save_function"].clicked.connect(self._save_function)
             self.action_buttons["save_project"].clicked.connect(self._save_project)
 
+            self.raw_options = QtWidgets.QCheckBox("Show JSON")
+            self.raw_options.toggled.connect(self._draft_selection_changed)
+            self.draft_title = QtWidgets.QLabel()
             self._render()
 
         def OnCreate(self, form: typing.Any) -> None:
             self.parent = self.FormToPyQtWidget(form)
-            context_group = QtWidgets.QGroupBox("Recipe context", self.parent)
-            context_layout = QtWidgets.QFormLayout(context_group)
-            context_layout.addRow("Function:", self.context_label)
-            context_layout.addRow("Preflight:", self.validation_label)
-            context_layout.addRow("Case strategy:", self.strategy_label)
-
-            catalog_controls = QtWidgets.QHBoxLayout()
-            catalog_controls.addWidget(self.search_edit)
-            catalog_controls.addWidget(self.sort_combo)
-
-            edit_layout = QtWidgets.QHBoxLayout()
-            for action_id in ("add", "remove", "toggle", "up", "down", "options"):
-                edit_layout.addWidget(self.edit_buttons[action_id])
-            edit_layout.addStretch(1)
-
-            panes = QtWidgets.QSplitter()
-            try:
-                panes.setOrientation(QtCore.Qt.Orientation.Horizontal)
-            except AttributeError:
-                panes.setOrientation(QtCore.Qt.Horizontal)
-            panes.addWidget(self.catalog_tree)
-            panes.addWidget(self.draft_tree)
-            panes.addWidget(self.detail)
-            panes.setStretchFactor(0, 2)
-            panes.setStretchFactor(1, 2)
-            panes.setStretchFactor(2, 2)
-
-            actions = QtWidgets.QHBoxLayout()
-            for action_id in (
-                "reset",
-                "analyze",
-                "apply_once",
-                "save_function",
-                "save_project",
-            ):
-                actions.addWidget(self.action_buttons[action_id])
-            actions.addStretch(1)
-
             layout = QtWidgets.QVBoxLayout(self.parent)
-            layout.setContentsMargins(4, 4, 4, 4)
-            layout.setSpacing(6)
-            layout.addWidget(context_group)
-            layout.addLayout(catalog_controls)
-            layout.addWidget(panes, stretch=1)
-            layout.addLayout(edit_layout)
-            layout.addLayout(actions)
+            layout.setContentsMargins(10, 8, 10, 8)
+            layout.setSpacing(4)
+            header = QtWidgets.QHBoxLayout()
+            header.addWidget(self.context_label, 1)
+            header.addWidget(self.validation_label)
+            layout.addLayout(header)
+            layout.addWidget(self.strategy_label)
+            for tree in (self.catalog_tree, self.draft_tree):
+                tree.setUniformRowHeights(True)
+                tree.setAlternatingRowColors(True)
+                tree.setStyleSheet("QTreeView::item { padding: 1px 4px; }")
+            self.catalog_tree.setIndentation(14)
+
+            self.panes = _RecipeSplitter()
+            self.panes.setChildrenCollapsible(False)
+            library = QtWidgets.QWidget()
+            catalog = QtWidgets.QVBoxLayout(library)
+            catalog.setContentsMargins(0, 0, 0, 0)
+            catalog.setSpacing(4)
+            title = QtWidgets.QHBoxLayout()
+            title.addWidget(QtWidgets.QLabel("<b>Available passes</b>"), 1)
+            title.addWidget(self.edit_buttons["add"])
+            catalog.addLayout(title)
+            filters = QtWidgets.QHBoxLayout()
+            self.search_edit.setClearButtonEnabled(True)
+            filters.addWidget(self.search_edit, 1)
+            filters.addWidget(QtWidgets.QLabel("Sort by"))
+            filters.addWidget(self.sort_combo)
+            catalog.addLayout(filters)
+            self.catalog_tree.setHeaderHidden(True)
+            catalog.addWidget(self.catalog_tree, 1)
+
+            self.panes.addWidget(library)
+
+            draft = QtWidgets.QWidget()
+            pipeline = QtWidgets.QVBoxLayout(draft)
+            pipeline.setContentsMargins(0, 0, 0, 0)
+            pipeline.setSpacing(4)
+            pipeline.addWidget(self.draft_title)
+            for column in range(3):
+                self.draft_tree.header().setSectionResizeMode(
+                    column, QtWidgets.QHeaderView.ResizeMode.ResizeToContents
+                )
+            pipeline.addWidget(self.draft_tree, 1)
+            pipeline.addWidget(
+                _ActionStrip(
+                    [
+                        [self.edit_buttons[k] for k in ("up", "down", "remove")],
+                        [self.edit_buttons[k] for k in ("toggle", "options")],
+                    ]
+                )
+            )
+            self.panes.addWidget(draft)
+            self.panes.setSizes([350, 520])
+            layout.addWidget(self.panes, 1)
+
+            inspector = QtWidgets.QHBoxLayout()
+            inspector.setContentsMargins(8, 3, 8, 3)
+            self.detail.setAccessibleName("Pass details")
+            self.detail.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+            self.detail.viewport().setAutoFillBackground(False)
+            self.detail.setFixedHeight(self.detail.fontMetrics().lineSpacing() * 3 + 10)
+            inspector.addWidget(self.detail, 1)
+            inspector.addWidget(self.raw_options)
+            layout.addLayout(inspector)
+            layout.addWidget(
+                _ActionStrip(
+                    [
+                        [
+                            self.action_buttons[k]
+                            for k in ("reset", "analyze", "apply_once")
+                        ],
+                        [
+                            self.action_buttons[k]
+                            for k in ("save_function", "save_project")
+                        ],
+                    ]
+                )
+            )
             self._render()
 
         def OnClose(self, form: typing.Any) -> None:
@@ -256,11 +343,14 @@ if IDA_AVAILABLE:
                 project_profile_save_available=self._open_project_profile is not None,
             )
             self.context_label.setText(
-                f"0x{self._draft.function_ea:X}; draft revision "
-                f"{self._draft.revision}; execution order is top to bottom"
+                f"<b>Function 0x{self._draft.function_ea:X}</b> · Revision {self._draft.revision}"
+            )
+            count = sum(row.enabled for row in self._draft_rows)
+            self.draft_title.setText(
+                f"<b>Draft</b> · {count} of {len(self._draft_rows)} enabled · Runs top to bottom"
             )
             if self._validation.satisfied:
-                self.validation_label.setText("Ready")
+                self.validation_label.setText("Preflight passed")
             else:
                 self.validation_label.setText(
                     f"Blocked ({len(self._validation.diagnostics)} diagnostic(s))"
@@ -284,27 +374,21 @@ if IDA_AVAILABLE:
                 stage = stage_items.get(row.workflow_stage.value)
                 if stage is None:
                     stage = QtGui.QStandardItem(row.workflow_stage_label)
-                    stage_summary = QtGui.QStandardItem("Registered capabilities")
-                    stage.setToolTip(
-                        "Display-only workflow stage; draft order remains explicit."
-                    )
-                    stage_summary.setToolTip(stage.toolTip())
-                    self.catalog_model.appendRow([stage, stage_summary])
+                    font = stage.font()
+                    font.setBold(True)
+                    stage.setFont(font)
+                    self.catalog_model.appendRow(stage)
                     stage_items[row.workflow_stage.value] = stage
-                label = QtGui.QStandardItem(f"{row.label} ({row.pass_id})")
-                summary = QtGui.QStandardItem(row.summary)
+                label = QtGui.QStandardItem(row.label)
                 label.setData(row.pass_id, role)
-                label.setToolTip(row.detail)
-                summary.setToolTip(row.detail)
-                stage.appendRow([label, summary])
+                label.setToolTip(f"{row.label} ({row.pass_id})\n{row.detail}")
+                stage.appendRow(label)
                 for stage_id in row.stage_children:
                     child = QtGui.QStandardItem(f"stage: {stage_id}")
-                    child.setToolTip(
-                        "Private execution stage owned by this registered pass"
-                    )
-                    label.appendRow([child, QtGui.QStandardItem("explanatory")])
-            self.catalog_tree.expandAll()
-            self.catalog_tree.header().setStretchLastSection(True)
+                    child.setToolTip("Private execution stage owned by this pass")
+                    label.appendRow(child)
+            self.catalog_tree.expandToDepth(0)
+            self.edit_buttons["add"].setEnabled(False)
 
         def _render_draft(self) -> None:
             selected = self._selected_draft_item_id()
@@ -314,19 +398,25 @@ if IDA_AVAILABLE:
             for model_row, row in enumerate(self._draft_rows):
                 items = [
                     QtGui.QStandardItem(str(row.ordinal + 1)),
-                    QtGui.QStandardItem("yes" if row.enabled else "no"),
+                    QtGui.QStandardItem("On" if row.enabled else "Off"),
                     QtGui.QStandardItem(row.status.value),
                     QtGui.QStandardItem(row.pass_id),
                 ]
                 for item in items:
                     item.setData(row.item_id, role)
-                    item.setToolTip("\n".join(row.diagnostics) or row.config_json)
+                    item.setToolTip(
+                        row.pass_id
+                        + "\n"
+                        + ("\n".join(row.diagnostics) or row.config_json)
+                    )
                 self.draft_model.appendRow(items)
                 if row.item_id == selected:
                     selected_index = self.draft_model.index(model_row, 0)
+            if selected_index is None and self._draft_rows:
+                selected_index = self.draft_model.index(0, 0)
             if selected_index is not None:
                 self.draft_tree.setCurrentIndex(selected_index)
-            self.draft_tree.header().setStretchLastSection(True)
+            self._draft_selection_changed()
 
         def _selected_catalog_pass_id(self) -> str | None:
             index = self.catalog_tree.currentIndex()
@@ -524,7 +614,13 @@ if IDA_AVAILABLE:
                 (item for item in self._catalog_rows if item.pass_id == pass_id),
                 None,
             )
-            self.detail.setPlainText(row.detail if row is not None else "")
+            self.edit_buttons["add"].setEnabled(row is not None)
+            self.raw_options.hide()
+            self.detail.setPlainText(
+                f"{row.pass_id} · {row.summary}\n{row.detail}"
+                if row
+                else "Select a pass to add it to the draft."
+            )
 
         def _draft_selection_changed(
             self,
@@ -533,12 +629,24 @@ if IDA_AVAILABLE:
         ) -> None:
             del current, previous
             row = self._draft_by_item.get(self._selected_draft_item_id() or "")
+            if self.raw_options.parentWidget() is not None:
+                self.raw_options.setVisible(row is not None)
+            for key in ("remove", "toggle", "options"):
+                self.edit_buttons[key].setEnabled(row is not None)
+            self.edit_buttons["up"].setEnabled(row is not None and row.ordinal > 0)
+            self.edit_buttons["down"].setEnabled(
+                row is not None and row.ordinal + 1 < len(self._draft_rows)
+            )
             if row is None:
-                self.detail.setPlainText("")
+                self.detail.setPlainText("Select an available pass to start a draft.")
                 return
+            self.edit_buttons["toggle"].setText("Disable" if row.enabled else "Enable")
             diagnostics = "\n".join(row.diagnostics) or "No preflight diagnostics"
             self.detail.setPlainText(
-                f"{row.label}\nstatus: {row.status.value}\n{diagnostics}\n\n{row.config_json}"
+                row.config_json
+                if self.raw_options.isChecked()
+                else f"{row.label} · {row.status.value}\n{diagnostics}\n"
+                f"{recipe_option_summary(row.config_json)}"
             )
 
 else:
