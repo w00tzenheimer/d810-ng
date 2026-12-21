@@ -14,95 +14,80 @@
 
 ### Instruction-Level Optimizations
 
-D-810 operates on IDA Hex-Rays microcode at multiple maturity levels. Instruction rules simplify obfuscated expressions before and during decompilation.
+Start with `default_instruction_only.json`. In v1.0.0 its
+`additional_configuration.pipeline_v2` contains these three passes in order.
 
-| Category | Rules | Description |
-|----------|-------|-------------|
-| **MBA (Mixed Boolean-Arithmetic)** | `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, `Bnot`, `Neg`, `Mov` | Simplifies MBA-obfuscated expressions (e.g. `(a+b)-2*(a&b) => a^b`). Z3-verified DSL rules in `d810/mba/rules/`. |
-| **Hacker's Delight** | `Add_HackersDelight*`, `And_HackersDelight*`, etc. | Bit-twiddling equivalences from Hacker's Delight. |
-| **O-LLVM patterns** | `Add_OllvmRule_*`, `And_OllvmRule_*`, `Or_OllvmRule_1` | Obfuscator-LLVM-specific MBA patterns. |
-| **Constant folding** | `CstSimplificationRule1–22` | Arithmetic and logical constant simplifications. |
-| **Predicate simplifications** | `Pred0Rule*`, `PredFFRule*`, `PredSetzRule*`, `PredSetnzRule*` | Opaque predicate removal, setz/setnz/lnot/smod simplification. |
-| **Factor rules** | `AndBnot_FactorRule_*`, `Xor_FactorRule_*`, etc. | Algebraic factorization and rewriting. |
-| **Chain rules** | `AndChain`, `OrChain`, `XorChain`, `ArithmeticChain` | Simplifies chains of the same operation. |
-| **Z3 rules** | `Z3ConstantOptimization`, `Z3setzRuleGeneric`, `Z3SmodRuleGeneric`, etc. | SMT-based simplification when template matching fails. |
-| **Constants** | **Simplify constants** (`constant-simplification`) | Resolves safe constant-memory reads, folds constant expressions, then propagates values through the function. |
-| **Hodur-specific** | `Xor_Hodur_1`, `Bnot_Hodur_1`, `Or_Hodur_1`, `Or_Hodur_2` | MBA patterns seen in Hodur (PlugX) malware. |
+| Pass | What the project selects | What to check |
+| --- | --- | --- |
+| `constant-simplification` | Constant memory reads, expression folding and propagation | Check the memory policy before trusting a folded load. |
+| `mba-simplify` | 178 transforms, including `add-hackers-delight-2`, `add-ollvm-1`, `xor-chain` and `z-3-constant-optimization` | The [first session](user-guide/first-session.md) shows the addition rewrite and its evidence. |
+| `jump-fixer` | 14 enabled rules, including `CompareConstantRule1` and `JmpRuleZ3Const` | Check whether a conditional branch became unconditional. |
+
+The counts describe selected options. A function may trigger none of them.
+Use the pass and transform IDs from the project when editing a recipe.
+A rule name in the evidence log can differ from its transform ID.
+
+`constant-simplification` defaults to `strict`. The optional
+`aggressive_no_direct_writes` policy accepts writable items with no observed
+direct write. That observation cannot establish immutability.
+**Leave `allow_executable_readonly` off** unless you have verified the data
+yourself. It can treat code or unresolved bytes as constants.
 
 ### Control-Flow Unflatteners
 
-Flow optimizers restore natural control flow from flattened dispatchers. The current unflattening path is engine-profile based: preanalysis produces dispatcher/value-flow evidence, cfg plans typed graph modifications, and Hex-Rays materializes the plan.
+The dispatcher projects below share five ordered passes. Each depends on
+evidence from earlier work. Finding a dispatcher alone does not establish
+that the function can be rewritten.
 
-| Config-v2 pass/profile | Target | Description |
-|-----------------------|--------|-------------|
-| **`recover_dispatcher`** | OLLVM / Tigress / Approov / Hodur dispatchers | The config-v2 dispatcher pass selects a structural family profile. Typed options such as `family`, `recovery_strategy`, and `min_state_constant` refine recovery without exposing implementation classes. |
-| **`simple-flattening-cleanup-unflattener`** | Generic cleanup | Shared cleanup family for fake jumps, single-iteration loops, bad-while-loop shapes, and predecessor branch-arm repairs. |
-
-### Flow Optimizations (non-unflattening)
-
-| Rule | Description |
-|------|-------------|
-| **JumpFixer** | Resolves opaque/constant-condition jumps (``JnzRule*``, ``JbRule1``, ``JaeRule1``, ``CompareConstantRule*``, ``JmpRuleZ3Const``). |
-| **Simplify constants** | The public constant operation. Its private stages share one architecture-neutral constness oracle, so users do not choose among memory folding, subtree folding, and forward propagation rules. |
-
-`constant-simplification` defaults to `memory_policy: "strict"`. The opt-in
-`aggressive_no_direct_writes` policy also accepts writable data items with no
-observed direct write, but does not prove immutability. The advanced
-`allow_executable_readonly` option is a **VERY DANGEROUS** force operation that
-may treat code or unresolved bytes in executable read-only memory as constant
-data. It is disabled by default and has identical semantics on Mach-O, ELF,
-PE/COFF, and raw binaries.
+| Pass | Purpose |
+| --- | --- |
+| `recover_dispatcher` | Identify the dispatcher and its state representation. |
+| `recover_state_transitions` | Determine possible next states. |
+| `plan_semantic_regions` | Group the recovered paths into regions. |
+| `lower_state_machine` | Apply the supported control-flow changes. |
+| `cleanup_residual_dispatcher` | Clean up remaining dispatcher structure where possible. |
 
 ### Supported Obfuscators / Patterns
 
-| Obfuscator | Config | Config-v2 pass/profile | Notes |
-|------------|--------|-------------|-------|
-| O-LLVM (obfuscator-llvm) | `default_unflattening_ollvm.json` | `recover_dispatcher` (automatic family) | FLA + BCF + MBA through the structural dispatcher profile. |
-| Tigress switch | `default_unflattening_tigress_engine_transition_facts.json` | `recover_dispatcher` (automatic family) | Switch-table state dispatcher and transition facts. |
-| Approov | `default_unflattening_approov.json` | `recover_dispatcher` + `simple-flattening-cleanup-unflattener` | Approov-like state constants and cleanup shapes. |
-| Hodur (PlugX) | `example_hodur.json` | `recover_dispatcher` (automatic family) | Hodur MBA + Hodur while-loop state-machine recovery. |
-| Tigress indirect | `default_unflattening_tigress_indirect.json` | `recover_dispatcher` (`family: tigress-indirect`) | Indirect transfer-map profile with materialized target proof. |
+These are starting projects shipped in v1.0.0. A project name describes
+the intended pattern. Coverage depends on the function and the evidence
+available to the passes.
+
+| Pattern | Project | What the project actually selects |
+| --- | --- | --- |
+| O-LLVM | `default_unflattening_ollvm.json` | Includes indirect-call resolution and the separate `simple-flattening-cleanup-unflattener` after the five passes. |
+| Tigress switch | `default_unflattening_tigress_engine_transition_facts.json` | Constant simplification and MBA rewriting before the five passes. |
+| Tigress indirect | `default_unflattening_tigress_indirect.json` | Selects the `tigress-indirect` family throughout the five passes. |
+| Approov | `default_unflattening_approov.json` | Includes `mba-state-preconditioner` and ends with `cleanup_residual_dispatcher` followed by `jump-fixer`. |
+| Hodur | `example_hodur.json` | Selects 184 MBA transforms and the five passes. The project does not list individual `Xor_Hodur_*` rule classes as selectors. |
 
 ### DSL and Rule Verification
 
-Adding new MBA rules is straightforward: define a pattern and replacement in pure symbolic form. No manual proofs, no IDA coupling at definition time. Rules are backend-agnostic; the same DSL tree is converted to Z3 for proving and to IDA AstNode for matching. The abstraction stays clean: `d810.mba.dsl` and `d810.mba.verifier` have no IDA or Z3 imports at the rule-definition level.
-
-**Adding a rule:** subclass `VerifiableRule`, set `PATTERN` and `REPLACEMENT`. Registration and verification are automatic.
+The symbolic DSL lets you check a specific identity outside IDA. This
+example checks 32-bit inputs with the Z3 backend.
 
 ```python
 from d810.mba.dsl import Var
-from d810.mba.rules import VerifiableRule
+from d810.backends.mba.z3 import prove_equivalence
 
 x, y = Var("x_0"), Var("x_1")
-
-class Xor_HackersDelightRule_1(VerifiableRule):
-    PATTERN = (x | y) - (x & y)
-    REPLACEMENT = x ^ y
-    DESCRIPTION = "Simplify (x | y) - (x & y) to x ^ y"
+print(prove_equivalence((x | y) - (x & y), x ^ y, bit_width=32))
+# (True, None)
 ```
 
-**Correctness by construction:** `verify_rule()` proves `PATTERN` and `REPLACEMENT` equivalent via the Z3 backend. If verification fails, Z3 returns a counterexample. Tests parametrize over all registered rules, so new rules are verified automatically.
+That result covers this expression at this width. Registering a rule does
+not prove it correct or enable it in a project. Some rules explicitly skip
+verification. For examples, see `tests/unit/mba/test_verifiable_rules.py`.
 
-**Extensible constraints:** Constraints are declarative and backend-agnostic. The `VerificationEngine` protocol is provider-neutral, and core ships the Z3 provider. Egglog rule analysis and execution are owned by the optional `d810-egglog` extension, so Egglog is not a core dependency. Constraint forms include:
+**Optional providers.** The Z3 transforms in `mba-simplify` are distinct
+from `mba-solve`. The latter needs an implementation from a backend such
+as `d810-cobra`. The stock wheel can report that no implementation is
+available even when a project lists the pass.
 
-Install the optional e-graph provider through the convenience extra when that
-backend is needed:
-
-```bash
-python -m pip install "d810-ng[egraph]"
-```
-
-This extra resolves the separately packaged `d810-egglog` provider; the core
-distribution itself has no Egglog or cloudpickle runtime dependency.
-Projects select the backend-neutral `mba-egraph` pass. The installed provider
-declares its concrete `EgglogOptimizer` implementation through the
-`d810.backends` entry-point group and is probed before that rule is imported.
-
-* Declarative `ConstraintExpr` (e.g. `bnot_x == ~x`, `c_minus_2 == Const("-2", -2)`)
-* Runtime predicates (`when.equal_mops`, `when.is_bnot`) for IDA-specific checks; optionally attach additional backends for verification.
-* Per-backend overrides via `get_constraints()` when a rule needs solver-specific logic.
-
-Rules marked `SKIP_VERIFICATION = True` (e.g. microcode-type checks or very slow Z3 cases) are exempt but must be documented.
+The `mba-egraph` pass needs a separate provider. The `egraph` extra
+declares `d810-egglog` as a dependency. Check that your package index
+supplies it before requesting the extra. None of the bundled 1.0.0
+projects selects `mba-egraph`.
 
 ### Pass execution stages and maturity
 
@@ -115,7 +100,7 @@ optimizer classes are implementation details, not project selectors.
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| `MMAT_PREOPTIMIZED` | 2 | Raw microcode, before IDA's optimizer |
+| `MMAT_PREOPTIMIZED` | 2 | After preoptimization |
 | `MMAT_LOCOPT` | 3 | After local optimization |
 | `MMAT_CALLS` | 4 | After call analysis |
 | `MMAT_GLBOPT1` | 5 | After global optimization pass 1 |
