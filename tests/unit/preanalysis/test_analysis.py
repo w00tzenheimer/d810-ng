@@ -261,6 +261,7 @@ class TestFlowProfileBoost:
             _preanalysis(
                 "flow_profile_classifier",
                 {
+                    "pattern": "switch_table",
                     "classification_confidence": _FLOW_PROFILE_MIN_CONFIDENCE,
                 },
             )
@@ -277,6 +278,7 @@ class TestFlowProfileBoost:
             _preanalysis(
                 "flow_profile_classifier",
                 {
+                    "pattern": "switch_table",
                     "classification_confidence": _FLOW_PROFILE_MIN_CONFIDENCE - 0.01,
                 },
             )
@@ -319,6 +321,7 @@ class TestAllSupplementaryCombined:
                 _preanalysis(
                     "flow_profile_classifier",
                     {
+                        "pattern": "switch_table",
                         "classification_confidence": 0.8,
                     },
                 ),
@@ -370,6 +373,7 @@ class TestFlatteningHints:
                 _preanalysis(
                     "flow_profile_classifier",
                     {
+                        "pattern": "switch_table",
                         "classification_confidence": 0.8,
                     },
                 ),
@@ -560,3 +564,114 @@ class TestUserOverride:
             assert hints.suppress_stages == ()
         finally:
             store.close()
+
+
+def test_unknown_profile_is_not_positive_evidence():
+    base = _base_flat_results()
+    base[0] = _preanalysis(
+        "CFGShapeCollector",
+        {
+            "flattening_score": 0.5,
+            "max_in_degree": 5,
+            "dispatcher_hub_score": 0.5,
+        },
+    )
+    phase = AnalysisPhase()
+    before = phase.interpret(func_ea=1, results=base)
+    for pattern in ("unknown", "", None):
+        profile = _preanalysis(
+            "flow_profile_classifier",
+            {
+                "pattern": pattern,
+                "classification_confidence": 1.0,
+            },
+        )
+        assert phase.interpret(func_ea=1, results=base + [profile]) == before
+
+
+def test_ordinary_functions_do_not_trigger_unflattening():
+    # Recorded shapes from calc1, calc16, gzoffset64 and compress2_z.
+    for score, degree, backs, compares in [
+        (0, 1, 0, 0),
+        (0, 2, 0, 15),
+        (0, 4, 0, 5),
+        (15 / 29, 6, 2, 14),
+    ]:
+        rows = [
+            _preanalysis(
+                "CFGShapeCollector",
+                {
+                    "flattening_score": score,
+                    "max_in_degree": degree,
+                    "dispatcher_hub_score": 0.0,
+                },
+            ),
+            _preanalysis("DispatchPatternCollector", {"back_edge_count": backs}),
+            _preanalysis(
+                "compare_chain",
+                {"compare_chain_length": compares, "unique_constants": compares},
+            ),
+            _preanalysis(
+                "flow_profile_classifier",
+                {"pattern": "unknown", "classification_confidence": 1.0},
+            ),
+            _preanalysis(
+                "OpcodeDistributionCollector",
+                {"top_opcode_ratio": 0.6},
+                (
+                    CandidateFlag(
+                        kind="high_opcode_dominance",
+                        block_serial=0,
+                        confidence=0.9,
+                        detail="dominant",
+                    ),
+                ),
+            ),
+        ]
+        hint = AnalysisPhase().interpret(func_ea=1, results=rows)
+        assert hint.obfuscation_type is None
+        assert not hint.recommended_inferences
+        assert hint.confidence < _CONF_CLASSIFY_THRESHOLD
+
+
+def test_loop_and_unrelated_exit_fanin_are_not_one_dispatcher():
+    from types import SimpleNamespace
+    from d810.analyses.control_flow.cfg_shape import CFGShapeCollector
+
+    def collect(edges):
+        target = SimpleNamespace(
+            entry_serial=0,
+            blocks={i: SimpleNamespace(succs=succs) for i, succs in enumerate(edges)},
+        )
+        return CFGShapeCollector().collect(target, func_ea=1, maturity=3)
+
+    loop = collect([(1,), (2, 5), (3, 5), (4, 5), (1, 5), ()])
+    assert loop.metrics["flattening_score"] > 0.4
+    assert loop.metrics["max_in_degree"] == 4
+    assert loop.metrics["dispatcher_hub_score"] == 0
+    hub = collect([(1,), (2, 3, 4, 5), (1,), (1,), (1,), ()])
+    assert hub.metrics["dispatcher_hub_score"] > 0.4
+    assert (
+        AnalysisPhase().interpret(func_ea=1, results=[hub]).obfuscation_type
+        == "ollvm_flat"
+    )
+
+
+def test_switch_cases_returning_through_shared_latch():
+    from d810.analyses.control_flow.cfg_shape import _reentry_scores
+
+    # abc_or_dispatch on macOS. A single back edge carries four cases.
+    edges = [(1,), (2,), (3, 4, 5, 6, 7), (8,), (8,), (8,), (9,), (8,), (2,), ()]
+    succs = dict(enumerate(edges))
+    preds = {v: {u for u in succs if v in succs[u]} for v in succs}
+    assert _reentry_scores(0, set(succs), succs, preds) == (0.8, 0.8)
+
+
+def test_loop_with_continue_is_not_sufficient_for_dispatch():
+    from d810.analyses.control_flow.cfg_shape import _reentry_scores
+
+    # The early continue and normal loop tail both return to the header.
+    edges = [(1,), (2, 5), (1, 3), (4, 5), (1,), ()]
+    succs = dict(enumerate(edges))
+    preds = {v: {u for u in succs if v in succs[u]} for v in succs}
+    assert _reentry_scores(0, set(succs), succs, preds) == (5 / 6, 0.0)

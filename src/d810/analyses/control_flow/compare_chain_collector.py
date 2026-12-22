@@ -20,8 +20,6 @@ from d810.analyses.control_flow.models import CandidateFlag, PreanalysisResult
 _MMAT_CALLS = 3
 _MMAT_GLBOPT1 = 14
 
-_BLT_2WAY = 4
-
 
 def _count_conflicting(
     comparisons: list[BlockComparison],
@@ -50,10 +48,8 @@ def _count_conflicting(
 def _portable_comparisons(
     target,
 ) -> tuple[list[BlockComparison], frozenset[VarRef]]:
-    """Extract comparisons from a PortableCFG / FlowGraph test fixture.
-
-    Uses ``target.metadata`` if present; otherwise falls back to scanning
-    BLT_2WAY blocks.
+    """Use recorded comparisons only. A two-way branch does not establish
+    a common state variable, and its block serial is not a compared constant.
     """
     metadata = dict(getattr(target, "metadata", {}) or {})
     compare_rows = metadata.get("compare_chain_comparisons", ())
@@ -75,27 +71,7 @@ def _portable_comparisons(
             )
         )
 
-    if comparisons:
-        return comparisons, frozenset(aliases)
-
-    # Fallback for synthetic FlowGraph tests with no metadata.
-    fallback_var = VarRef("temp", 0, 4)
-    for serial, blk in target.blocks.items():
-        if int(getattr(blk, "block_type", 0)) != _BLT_2WAY:
-            continue
-        succs = tuple(int(s) for s in getattr(blk, "succs", ()))
-        if len(succs) < 2:
-            continue
-        comparisons.append(
-            BlockComparison(
-                block_serial=int(serial),
-                lhs=fallback_var,
-                rhs=int(serial),
-                true_target=succs[0],
-                false_target=succs[1],
-            )
-        )
-    return comparisons, frozenset({fallback_var}) if comparisons else frozenset()
+    return comparisons, frozenset(aliases)
 
 
 def _varref_from_metadata(var_data: dict | None) -> VarRef:

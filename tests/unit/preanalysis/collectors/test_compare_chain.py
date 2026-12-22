@@ -98,7 +98,7 @@ def _make_2way_flow_graph() -> FlowGraph:
     )
 
 
-def test_collect_portable_flowgraph():
+def test_two_way_branches_do_not_invent_comparison_constants():
     c = CompareChainCollector()
     fg = _make_2way_flow_graph()
     result = c.collect(fg, func_ea=0x1000, maturity=3)
@@ -107,9 +107,10 @@ def test_collect_portable_flowgraph():
     assert result.collector_name == "compare_chain"
     assert result.func_ea == 0x1000
     assert result.maturity == 3
-    assert result.metrics["compare_chain_length"] == 2  # two BLT_2WAY blocks
-    assert result.metrics["dispatch_table_size"] >= 0
-    assert result.metrics["unique_constants"] >= 0
+    assert result.metrics["compare_chain_length"] == 0
+    assert result.metrics["dispatch_table_size"] == 0
+    assert result.metrics["unique_constants"] == 0
+    assert not result.candidates
     assert result.metrics["conflicting_count"] == 0
     assert "default_serial" in result.metrics
 

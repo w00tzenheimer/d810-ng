@@ -45,17 +45,19 @@ def _collect_from_portable_cfg(
     return nodes, succs, preds
 
 
-def _flattening_score(
+def _reentry_scores(
     entry: int | None,
     nodes: set[int],
     succs: dict[int, tuple[int, ...]],
     preds: dict[int, set[int]],
-) -> float:
-    """Compute a flattening score: fraction of reachable blocks dominated
-    by the strongest re-entry hub.  Borrowed from analysis_stats pattern.
+) -> tuple[float, float]:
+    """Return dominance coverage for any loop and for a shared re-entry hub.
+
+    A high-fan-in exit elsewhere in the graph says nothing about the loop.
+    Count distinct returning predecessors of the same reachable header.
     """
     if entry is None or entry not in nodes or len(nodes) <= 1:
-        return 0.0
+        return 0.0, 0.0
 
     # BFS reachability
     visited: set[int] = set()
@@ -70,7 +72,7 @@ def _flattening_score(
                 queue.append(nxt)
     reachable = visited
     if len(reachable) <= 1:
-        return 0.0
+        return 0.0, 0.0
 
     # Dataflow dominators (iterative)
     dom: dict[int, set[int]] = {}
@@ -95,18 +97,34 @@ def _flattening_score(
                 dom[node] = new_dom
                 changed = True
 
-    best = 0.0
+    best = hub = 0.0
     denom = float(len(reachable))
     for block in reachable:
         dominated = {n for n in reachable if block in dom.get(n, set())}
         if not dominated:
             continue
-        if not any(pred in dominated for pred in preds.get(block, set())):
+        returns = preds.get(block, set()) & dominated
+        if not returns:
             continue
         score = float(len(dominated)) / denom
         if score > best:
             best = score
-    return float(best)
+        # Hex-Rays can merge returning switch arms into a single latch
+        # (abc_or_dispatch). Require the arms to feed that exact latch.
+        shared_latch = False
+        if len(returns) == 1:
+            latch = next(iter(returns))
+            arms = succs[block]
+            if len(arms) == 1:
+                arms = succs[arms[0]]
+            shared_latch = (
+                succs[latch] == (block,)
+                and len(set(arms) & preds[latch] & dominated) >= 3
+            )
+        # A single continue plus the loop tail already gives two returns.
+        if len(returns) >= 3 or shared_latch:
+            hub = max(hub, score)
+    return best, hub
 
 
 class CFGShapeCollector:
@@ -118,6 +136,8 @@ class CFGShapeCollector:
         - ``max_in_degree``: maximum number of predecessors any block has
         - ``flattening_score``: ``float`` in ``[0.0, 1.0]`` - fraction of
           reachable blocks dominated by the strongest hub with back-edges
+
+        - ``dispatcher_hub_score``: coverage requiring multiple returning predecessors
 
     Candidates flagged:
         - ``"high_indegree_block"`` when ``max_in_degree >= 3``
@@ -146,7 +166,7 @@ class CFGShapeCollector:
         block_count = len(nodes)
         edge_count = sum(len(s) for s in succs.values())
         max_in_degree = max((len(p) for p in preds.values()), default=0)
-        score = _flattening_score(entry, nodes, succs, preds)
+        score, hub_score = _reentry_scores(entry, nodes, succs, preds)
 
         metrics = MappingProxyType(
             {
@@ -154,6 +174,7 @@ class CFGShapeCollector:
                 "edge_count": edge_count,
                 "max_in_degree": max_in_degree,
                 "flattening_score": score,
+                "dispatcher_hub_score": hub_score,
             }
         )
 

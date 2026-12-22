@@ -121,7 +121,10 @@ class AnalysisPhase:
         cfg = by_collector.get("CFGShapeCollector", {})
         dispatch = by_collector.get("DispatchPatternCollector", {})
 
-        if float(cfg.get("flattening_score", 0.0)) >= _FLAT_SCORE_THRESHOLD:
+        # Older stored graphs lack per-header counts. Preserve their score
+        # only when no explicit negative flow profile contradicts it.
+        score = float(cfg.get("flattening_score", 0.0))
+        if score >= _FLAT_SCORE_THRESHOLD:
             flat_signals += 1
         if int(cfg.get("max_in_degree", 0)) >= _FLAT_INDEGREE_THRESHOLD:
             flat_signals += 1
@@ -151,7 +154,9 @@ class AnalysisPhase:
             flat_signals += 1
 
         if (
-            flow_profile
+            flow_profile.get("pattern") in (
+                "simple_compare_chain", "nested_compare_tree", "switch_table", "mixed_dispatch"
+            )
             and float(flow_profile.get("classification_confidence", 0.0))
             >= _FLOW_PROFILE_MIN_CONFIDENCE
         ):
@@ -165,6 +170,14 @@ class AnalysisPhase:
             and float(opcode_results.get("top_opcode_ratio", 0)) > 0.5
         ):
             flat_signals += 1
+
+        # Supplementary votes alone cannot turn straight-line code or an
+        # ordinary single-latch loop into a dispatcher. Keep candidate flags
+        # for diagnostics even when the automatic hint abstains.
+        legacy_score = 0.0 if flow_profile.get("pattern") == "unknown" else score
+        hub_score = float(cfg.get("dispatcher_hub_score", legacy_score))
+        if hub_score < _FLAT_SCORE_THRESHOLD:
+            flat_signals = 0
 
         # --- Confidence calculation ---
         confidence = (
