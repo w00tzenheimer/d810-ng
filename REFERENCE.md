@@ -431,11 +431,11 @@ normal use, or an editable source checkout for development.
 ### Install with HCLI
 
 Check [IDA’s Python environment](user-guide/installation.md#install-with-hcli)
-before installing. Version 1.0.1 includes the missing configuration files
+before installing. Version 1.0.2 includes the missing configuration files
 and declares the Z3 dependency.
 
 ```sh
-hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.1.zip
+hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.2.zip
 ```
 
 See the [upgrade guide](user-guide/upgrade.md) if you have a 0.6.x installation.
