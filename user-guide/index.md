@@ -23,7 +23,7 @@ Select a screenshot to view it at full size.
 - **One function needs different passes** — [Try a recipe](workbench.md#try-one-change-on-one-function) without changing ordinary F5.
 - **Several functions need the same change** — [Edit a project](workbench.md#edit-a-project).
 - **Coming from 0.6.x** — [Back up and migrate your projects](upgrade.md).
-- **Working without the GUI** — [Use the headless Python API](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.0/HEADLESS.md).
+- **Working without the GUI** — [Use the headless Python API](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.1/HEADLESS.md).
 
-[Release notes](releases/1.0.0.md) · [Support and sponsorship](support.md) ·
+[Release notes](releases/1.0.1.md) · [Support and sponsorship](support.md) ·
 [GNU Affero General Public License v3.0](https://github.com/w00tzenheimer/d810-ng/blob/main/LICENSE)

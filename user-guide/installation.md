@@ -1,6 +1,6 @@
 # Installation and compatibility
 
-The 1.0.0 wheels require IDA Pro 9.x, a Hex-Rays decompiler for the architecture you analyze,
+The 1.0.1 wheels require IDA Pro 9.x, a Hex-Rays decompiler for the architecture you analyze,
 and IDAPython running CPython 3.11–3.13. To check the interpreter IDA
 actually uses, run this in the IDAPython console.
 
@@ -19,27 +19,16 @@ virtual environment, run `hcli ida python create-environment`, follow the
 prompts and run the doctor again. On macOS, start IDA from the configured
 shell if Finder does not inherit `IDAPYTHON_VENV_EXECUTABLE`.
 
-### Version 1.0.0 on macOS ARM64
-
-With HCLI 0.26.3, IDA 9.4 and CPython 3.13.5, a clean install reported
-success but failed at startup. The plugin imports `z3`. Install it in
-IDA’s environment using the range from D-810’s speedup installer.
+### Version 1.0.1
 
 ```sh
-hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip
-hcli ida python exec -- -m pip install "z3-solver>=4.13,<4.15.5"
+hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.1.zip
 ```
 
-The wheel also omitted `conf/semantic_route_oracles`. If that directory
-is missing, copy it from the matching 1.0.0 plugin archive. From the IDA
-user directory shown by the doctor, run these commands in a POSIX shell.
-The copy stops if the destination already exists. Reinstalling the wheel
-may remove these files.
-
-```sh
-cd plugins/d810-ng
-hcli ida python exec -- -c "from pathlib import Path; import d810, shutil; shutil.copytree(Path('src/d810/conf/semantic_route_oracles'), Path(d810.__file__).parent / 'conf/semantic_route_oracles')"
-```
+For an existing 1.0.0 installation, use `hcli plugin install --upgrade`
+with the same URL. Version 1.0.1 installs Z3 automatically and bundles
+the configuration files missing from 1.0.0. You can skip the old manual
+copy and solver installation steps.
 
 Restart IDA and open the plugin with **Ctrl+Shift+D**. Check the output
 for **D-810 ready to deobfuscate**. A **Speedups enabled** title can
@@ -73,7 +62,7 @@ python -m d810.speedups.install
 ```
 
 The second command builds and verifies native speedups for the editable
-checkout. See the [source installation notes](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.0/README.md#install-from-source)
+checkout. See the [source installation notes](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.1/README.md#install-from-source)
 for the compiler and SDK setup. Restart IDA after changing the installation.
 
 ## Check the installation in IDA

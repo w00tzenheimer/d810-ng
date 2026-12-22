@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
+from packaging.requirements import Requirement
 from packaging.version import Version
 
 from d810 import __version__
@@ -174,6 +175,20 @@ def test_core_wheel_metadata_record_and_installation(tmp_path: Path) -> None:
         assert "Requires-Dist: d810-egglog>=0.1.0" in metadata
         assert "Requires-Dist: egglog" not in metadata
         assert "Requires-Dist: cloudpickle" not in metadata
+
+        from d810.speedups.install import SOLVER_SUPPORT_PACKAGES
+
+        requirements = {
+            Requirement(line.removeprefix("Requires-Dist: "))
+            for line in metadata.splitlines()
+            if line.startswith("Requires-Dist: ")
+        }
+        assert {Requirement(spec) for spec in SOLVER_SUPPORT_PACKAGES} <= requirements
+        oracles = ROOT / "src/d810/conf/semantic_route_oracles"
+        files = list(oracles.glob("*.json"))
+        assert files
+        for path in files:
+            assert archive.read(path.relative_to(ROOT / "src").as_posix()) == path.read_bytes()
 
         for name in names:
             if name.endswith("entry_points.txt"):

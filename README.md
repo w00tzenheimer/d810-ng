@@ -32,12 +32,16 @@ In this IDA 9.4 run, the instruction-only project applied
 ## Installation
 
 D-810 ng requires IDA Pro 9.x with Hex-Rays and **Python 3.11 or later**.
-The published 1.0.0 wheels cover CPython 3.11 through 3.13.
+The 1.0.1 wheels cover CPython 3.11 through 3.13.
 Run `hcli ida python doctor` to check the environment IDA uses.
 
-**Installing 1.0.0?** Follow the [HCLI installation and startup checks](user-guide/installation.md#install-with-hcli).
-On a clean macOS ARM64 install, HCLI reported success but IDA still needed
-Z3 and configuration files missing from the wheel.
+```sh
+hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.1.zip
+```
+
+Already using 1.0.0? Add `--upgrade` after `install`. Restart IDA.
+The [installation guide](user-guide/installation.md#install-with-hcli)
+covers environment setup and startup checks.
 
 If you have 0.6.x projects, [back them up and migrate them to Config v2](user-guide/upgrade.md)
 before upgrading. The [0.6.7 README](https://github.com/w00tzenheimer/d810-ng/blob/v0.6.7/README.md)
@@ -91,7 +95,7 @@ Ordinary **F5** continues to use the project.
 - [User guide](user-guide/index.md) and [hosted documentation](https://w00tzenheimer.github.io/d810-ng/)
 - [Pass catalog](REFERENCE.md#features-overview), [bundled projects](REFERENCE.md#config-v2-bundled-projects) and [architecture](REFERENCE.md#architecture)
 - [Diagnostics](REFERENCE.md#diagnostics--cli-tools), [testing](REFERENCE.md#running-tests) and [adding a pass](REFERENCE.md#adding-a-config-v2-pass-with-gui-support)
-- [Project migration](migrate_v1_to_v2.md) and [1.0.0 release notes](user-guide/releases/1.0.0.md)
+- [Project migration](migrate_v1_to_v2.md) and [1.0.1 release notes](user-guide/releases/1.0.1.md)
 
 Build the guide from a clean checkout with
 `uvx --from mkdocs==1.6.1 mkdocs build --strict --site-dir .tmp/docs-preview`.

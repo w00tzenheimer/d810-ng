@@ -430,11 +430,12 @@ normal use, or an editable source checkout for development.
 
 ### Install with HCLI
 
-Start with the [1.0.0 environment and startup checks](user-guide/installation.md#install-with-hcli).
-The archive command alone left Z3 and configuration files missing on macOS ARM64.
+Check [IDA’s Python environment](user-guide/installation.md#install-with-hcli)
+before installing. Version 1.0.1 includes the missing configuration files
+and declares the Z3 dependency.
 
-```bash
-hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.0.zip
+```sh
+hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.1.zip
 ```
 
 See the [upgrade guide](user-guide/upgrade.md) if you have a 0.6.x installation.

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 import sys
+from pathlib import Path
+
+import d810
 
 from d810.backends import registry
 from d810.core.plugins import BackendInfo
@@ -44,6 +47,19 @@ def verify_release_wheel(
 
 def main() -> int:
     """Run the installed-wheel verification command."""
+    import z3
+
+    print("Z3:", z3.get_version_string())
+    relative = Path("conf/semantic_route_oracles")
+    source = Path(__file__).resolve().parents[1] / "src/d810" / relative
+    installed = Path(d810.__file__).parent / relative
+    oracles = sorted(source.glob("*.json"))
+    if not oracles:
+        raise FileNotFoundError(source)
+    for oracle in oracles:
+        if (installed / oracle.name).read_bytes() != oracle.read_bytes():
+            raise ValueError(f"Wheel configuration mismatch: {oracle.name}")
+    print(f"Verified {len(oracles)} configuration files")
     return verify_release_wheel()
 
 
