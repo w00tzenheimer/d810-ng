@@ -630,9 +630,15 @@ if not _QT_AVAILABLE:
     # Pre-combined TextInteractionFlag constant for headless mode
     TEXT_SELECTABLE = 0
 
-# Try PySide6 first (IDA 9.2+, Qt6)
 else:
+    import idaapi
+
+    # AlpeIV/d810-ng_IDA9.1: a separate PySide6 install must not override
+    # the Qt 5 host. Keep the import fallback for unknown host versions.
+    _host_version = getattr(idaapi, "get_kernel_version", lambda: "")()
     try:
+        if str(_host_version).split(".")[:2] in (["9", "0"], ["9", "1"]):
+            raise ImportError(f"skipped for IDA {_host_version} (Qt 5)")
         from PySide6 import QtCore, QtGui, QtWidgets
         from PySide6.QtCore import QEvent, QObject, Qt, QTimer
         from PySide6.QtGui import (
@@ -701,7 +707,7 @@ else:
             QtCore.Qt.TextSelectableByMouse.value
             | QtCore.Qt.TextSelectableByKeyboard.value
         )
-    except ImportError:
+    except ImportError as pyside_error:
         # Older IDA builds use PyQt5 and may omit the bundled sip module.
         try:
             from PyQt5 import QtCore, QtGui, QtWidgets
@@ -780,11 +786,11 @@ else:
             TEXT_SELECTABLE = (
                 QtCore.Qt.TextSelectableByMouse | QtCore.Qt.TextSelectableByKeyboard
             )
-        except ImportError:
+        except ImportError as pyqt_error:
             raise ImportError(
-                "Neither PySide6 nor PyQt5 could be imported. "
-                "Please ensure one of them is installed."
-            ) from None
+                f"Unable to load IDA Qt bindings. PySide6: {pyside_error}. "
+                f"PyQt5: {pyqt_error}"
+            ) from pyqt_error
     else:
         # shiboken6 is only needed for PySide6
         try:

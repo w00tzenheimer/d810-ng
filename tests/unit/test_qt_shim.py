@@ -248,3 +248,35 @@ def test_headless_prefers_a_loaded_binding_over_the_stub(monkeypatch) -> None:
     finally:
         monkeypatch.undo()
         importlib.reload(qt_shim)
+
+
+def test_missing_qt_bindings_report_both_causes(monkeypatch):
+    monkeypatch.setitem(sys.modules, "idaapi", types.SimpleNamespace(is_idaq=lambda: True))
+    for name in ("PySide6", "PyQt5"):
+        monkeypatch.setitem(sys.modules, name, None)
+    spec = importlib.util.spec_from_file_location("_test_missing_qt", qt_shim.__file__)
+    with pytest.raises(ImportError) as error:
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    assert isinstance(error.value.__cause__, ImportError)
+    assert "PySide6:" in str(error.value)
+    assert "PyQt5:" in str(error.value)
+
+
+@pytest.mark.parametrize("version", ["9.0", "9.1.1"])
+def test_qt5_hosts_never_import_pyside6(monkeypatch, version):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "PySide6":
+            pytest.fail("Qt 5 host attempted to import PySide6")
+        return real_import(name, *args, **kwargs)
+
+    api = types.SimpleNamespace(is_idaq=lambda: True, get_kernel_version=lambda: version)
+    monkeypatch.setitem(sys.modules, "idaapi", api)
+    monkeypatch.setitem(sys.modules, "PyQt5", None)
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    spec = importlib.util.spec_from_file_location("_test_legacy_host", qt_shim.__file__)
+    with pytest.raises(ImportError, match="PyQt5"):
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
