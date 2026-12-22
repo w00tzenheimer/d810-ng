@@ -675,3 +675,32 @@ def test_loop_with_continue_is_not_sufficient_for_dispatch():
     succs = dict(enumerate(edges))
     preds = {v: {u for u in succs if v in succs[u]} for v in succs}
     assert _reentry_scores(0, set(succs), succs, preds) == (5 / 6, 0.0)
+
+
+def test_switch_shares_latch_alongside_direct_continue():
+    from d810.analyses.control_flow.cfg_shape import _reentry_scores
+
+    # while_switch_flattened in libobfuscated.dll at two IDA 9.4 maturities.
+    for edges in (
+        [
+            (1,),
+            (2,),
+            (3,),
+            (4, 6, 7, 8, 9, 12),
+            (5,),
+            (11,),
+            (11,),
+            (11,),
+            (11,),
+            (13,),
+            (2,),
+            (2,),
+            (10,),
+            (),
+        ],
+        [(1,), (2,), (3, 4, 5, 6, 7), (2,), (8,), (8,), (8,), (9,), (2,), ()],
+    ):
+        succs = dict(enumerate(edges))
+        preds = {v: {u for u in succs if v in succs[u]} for v in succs}
+        loop, hub = _reentry_scores(0, set(succs), succs, preds)
+        assert hub == loop == (len(edges) - 2) / len(edges)

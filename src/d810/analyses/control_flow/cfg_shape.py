@@ -112,15 +112,17 @@ def _reentry_scores(
         # Hex-Rays can merge returning switch arms into a single latch
         # (abc_or_dispatch). Require the arms to feed that exact latch.
         shared_latch = False
-        if len(returns) == 1:
-            latch = next(iter(returns))
+        if len(returns) < 3:
+            # The default case may continue independently of the latch.
             arms = succs[block]
             if len(arms) == 1:
                 arms = succs[arms[0]]
-            shared_latch = (
-                succs[latch] == (block,)
-                and len(set(arms) & preds[latch] & dominated) >= 3
-            )
+            if len(arms) >= 3:
+                cases = set(arms) & dominated
+                shared_latch = any(
+                    succs[latch] == (block,) and len(cases & preds[latch]) >= 3
+                    for latch in returns
+                )
         # A single continue plus the loop tail already gives two returns.
         if len(returns) >= 3 or shared_latch:
             hub = max(hub, score)
