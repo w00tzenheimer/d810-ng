@@ -161,6 +161,20 @@ def _make_harness(
     docker.write_text(
         """#!/usr/bin/env bash
 set -eu
+# Concurrent mock shards append large commands in multiple writes. Keep each
+# command and its argument records together, including on macOS without flock.
+if [[ "${1:-}" == run && "$*" == *run_system_test_batches.py* ]]; then
+  attempts=0
+  until mkdir "$DOCKER_LOG.lock" 2>/dev/null; do
+    attempts=$((attempts + 1))
+    if [ "$attempts" -ge 500 ]; then
+      echo "timed out locking $DOCKER_LOG" >&2
+      exit 1
+    fi
+    sleep 0.01
+  done
+  trap 'rmdir "$DOCKER_LOG.lock"' EXIT
+fi
 printf 'docker-host %s\\n' "${DOCKER_HOST:-}" >> "$DOCKER_LOG"
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
 if [ "${1:-}" = info ]; then
@@ -5476,3 +5490,26 @@ def test_shards_probe_shared_native_outputs_without_cleaning_or_rebuilding(
         assert "D810_BUILD_SPEEDUPS=1" not in command
         assert "inspect_native_extensions" in command
         assert ("refusing to run the tests" in command) == (no_cython == "0")
+
+
+def test_concurrent_shard_commands_are_recorded_intact(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    _, log = _make_harness(tmp_path)
+    commands = [
+        ["run", "x" * 60000, "run_system_test_batches.py", "--shard-index", str(i)]
+        for i in range(8)
+    ]
+
+    def run(command: list[str]) -> None:
+        subprocess.run(
+            [str(tmp_path / "bin" / "docker"), *command],
+            env={**os.environ, "DOCKER_LOG": str(log)},
+            check=True,
+            timeout=20,
+        )
+
+    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+        list(pool.map(run, commands))
+    recorded = _batcher_runs(log.read_text(encoding="utf-8").splitlines())
+    assert sorted(recorded) == sorted(" ".join(command) for command in commands)
