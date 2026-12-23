@@ -6,6 +6,8 @@ import ida_hexrays
 import idautils
 import pytest
 
+from d810.hexrays.expr.ast import get_mop_key
+from d810.hexrays.ir.mop_snapshot import MopSnapshot
 from d810.hexrays.utils import hexrays_helpers
 from d810.hexrays.utils.hexrays_helpers import (
     check_ins_mop_size_are_ok,
@@ -197,3 +199,22 @@ class TestMopEqualityIsNotMemoizedOnABucketKey:
         assert not equal_bnot_mop(
             _unary_operand(ida_hexrays.m_bnot, other), unrelated
         )
+
+    @pytest.mark.parametrize("native_hasher", [True, False])
+    def test_snapshot_identity_separates_same_opcode_operands(
+        self, monkeypatch, native_hasher
+    ):
+        """d81-o5hg: two different loads shared one resolver cache entry."""
+        self._warm_hexrays()
+        if not native_hasher:
+            monkeypatch.setattr(hexrays_helpers, "cy_hash_mop", None)
+
+        first = _binary_operand(ida_hexrays.m_mul, _number(0x28), _number(3))
+        second = _binary_operand(ida_hexrays.m_mul, _number(0x18), _number(3))
+        first_snapshot = MopSnapshot.from_mop(first)
+        second_snapshot = MopSnapshot.from_mop(second)
+
+        for identity in (hexrays_helpers.structural_mop_hash, get_mop_key):
+            assert identity(first_snapshot) != identity(second_snapshot)
+            assert identity(first_snapshot) == identity(first)
+            assert identity(first_snapshot) == identity(MopSnapshot.from_mop(first))

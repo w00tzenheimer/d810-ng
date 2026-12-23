@@ -751,14 +751,14 @@ def test_stack_mop_tracker_refiner_attribute_error_propagates(monkeypatch):
         size=4,
         s=SimpleNamespace(off=0x40),
         stkoff=0x40,
-        valnum=0,
+        valnum=13,
     )
     stack_use = SimpleNamespace(
         t=ida_hexrays.mop_S,
         size=4,
         s=SimpleNamespace(off=0x40),
         stkoff=0x40,
-        valnum=0,
+        valnum=13,
     )
     stack_block = SimpleNamespace(
         mba=SimpleNamespace(maturity=ida_hexrays.MMAT_LOCOPT), serial=7
@@ -1967,3 +1967,118 @@ def test_find_def_in_block_uses_destination_owned_stack_operand(monkeypatch):
         is None
     )
     assert len(calls) == 1
+
+
+class _ReachingBlock:
+    """CFG block whose instructions declare the registers they may write."""
+
+    def __init__(self, mba, serial, preds, instructions):
+        self.mba = mba
+        self.serial = serial
+        self.preds = preds
+        self.instructions = instructions
+
+    def npred(self):
+        return len(self.preds)
+
+    def pred(self, index):
+        return self.preds[index]
+
+
+def _register_write(register, *, valnum=0, clobbers=()):
+    return SimpleNamespace(
+        ea=0x401000,
+        opcode=ida_hexrays.m_add,
+        d=SimpleNamespace(t=ida_hexrays.mop_r, size=1, r=register, valnum=valnum),
+        writes={register, *clobbers},
+    )
+
+
+def _resolve_through_tracker(monkeypatch, blocks, tracked, *, use_valnum=0):
+    """Resolve register 1 at the end of the last block via a fixed history."""
+
+    from d810.hexrays.expr.ast import AstLeaf
+
+    mba = SimpleNamespace(maturity=ida_hexrays.MMAT_LOCOPT)
+    by_serial = {
+        serial: _ReachingBlock(mba, serial, preds, instructions)
+        for serial, (preds, instructions) in blocks.items()
+    }
+    mba.get_mblock = by_serial.__getitem__
+    use_block = by_serial[max(by_serial)]
+
+    def nearest_write(mop, block, before):
+        candidates = block.instructions
+        if before in candidates:
+            candidates = candidates[: candidates.index(before)]
+        return next((i for i in reversed(candidates) if mop.r in i.writes), None)
+
+    class Tracker:
+        @staticmethod
+        def reset():
+            return None
+
+        def __init__(self, *_args, **_kwargs):
+            return None
+
+        def search_backward(self, *_args):
+            info = SimpleNamespace(blk=use_block, ins_list=(tracked,))
+            return [SimpleNamespace(history=[info])]
+
+    expected = AstLeaf("definition")
+    monkeypatch.setattr(def_search, "find_def_in_block", nearest_write)
+    monkeypatch.setattr(def_search, "resolve_mop_via_predecessors", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        def_search, "_minsn_to_ast_with_budget", lambda *_a, **_k: expected
+    )
+    monkeypatch.setitem(
+        def_search.sys.modules,
+        "d810.evaluator.hexrays_microcode.tracker",
+        SimpleNamespace(MopTracker=Tracker),
+    )
+    use = SimpleNamespace(t=ida_hexrays.mop_r, size=1, r=1, valnum=use_valnum)
+    return (
+        def_search.resolve_mop_to_ast(use, use_block, SimpleNamespace(ea=0x401100)),
+        expected,
+    )
+
+
+def test_tracker_definition_from_one_side_of_a_join_is_rejected(monkeypatch):
+    """AArch64 ccmp: one predecessor writes a constant flag, the other a compare."""
+
+    constant, compare = _register_write(1), _register_write(1)
+    blocks = {2: ([1], [constant]), 3: ([1], [compare]), 4: ([2, 3], [])}
+
+    result, _ = _resolve_through_tracker(monkeypatch, blocks, constant)
+
+    assert result is None
+
+
+def test_tracker_definition_behind_a_clobbering_call_is_rejected(monkeypatch):
+    stale = _register_write(1)
+    call = _register_write(9, clobbers=(1,))
+    blocks = {2: ([1], [stale, call]), 3: ([2], [])}
+
+    result, _ = _resolve_through_tracker(monkeypatch, blocks, stale)
+
+    assert result is None
+
+
+def test_tracker_definition_that_alone_reaches_the_use_is_accepted(monkeypatch):
+    definition = _register_write(1)
+    blocks = {2: ([1], [definition]), 3: ([2], [])}
+
+    result, expected = _resolve_through_tracker(monkeypatch, blocks, definition)
+
+    assert result is expected
+
+
+def test_tracker_definition_with_matching_value_number_is_accepted(monkeypatch):
+    definition = _register_write(1, valnum=7)
+    blocks = {2: ([1], [definition]), 3: ([1], []), 4: ([2, 3], [])}
+
+    result, expected = _resolve_through_tracker(
+        monkeypatch, blocks, definition, use_valnum=7
+    )
+
+    assert result is expected

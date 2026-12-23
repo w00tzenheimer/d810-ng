@@ -1101,6 +1101,58 @@ def resolve_mop_via_predecessors(
     return None
 
 
+def _is_same_value(def_mop: object, use_mop: object) -> bool:
+    """Return whether Hex-Rays gave both operands the same known value number."""
+
+    try:
+        value_number = int(use_mop.valnum)
+        return (
+            value_number > 0
+            and int(def_mop.valnum) == value_number
+            and int(def_mop.size) == int(use_mop.size)
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _is_sole_reaching_definition(
+    def_ins: ida_hexrays.minsn_t,
+    mop: ida_hexrays.mop_t,
+    blk: ida_hexrays.mblock_t,
+    ins: ida_hexrays.minsn_t,
+    max_predecessor_blocks: int,
+) -> bool:
+    """Prove that *def_ins* reaches *ins* on every path, or return ``False``.
+
+    A MopTracker history describes one path. At a join it says nothing about
+    the other predecessors, and it can step over a call that clobbers *mop*.
+    Follow only single-predecessor edges and require the nearest instruction
+    that may write *mop* to be *def_ins*.
+    """
+
+    current = blk
+    before = ins
+    visited: set[int] = set()
+    try:
+        for _ in range(max_predecessor_blocks + 1):
+            serial = int(current.serial)
+            if serial in visited:
+                return False
+            visited.add(serial)
+            nearest = find_def_in_block(mop, current, before)
+            if nearest is not None:
+                return _microcode_instruction_identity(
+                    current, nearest
+                ) == _microcode_instruction_identity(current, def_ins)
+            if current.npred() != 1:
+                return False
+            current = current.mba.get_mblock(current.pred(0))
+            before = None
+    except Exception as exc:
+        logger.debug("sole reaching definition check failed: %s", exc)
+    return False
+
+
 def resolve_mop_to_ast(
     mop: ida_hexrays.mop_t | MopSnapshot,
     blk: ida_hexrays.mblock_t,
@@ -1134,9 +1186,8 @@ def resolve_mop_to_ast(
         ins: The instruction where mop is used
         max_predecessor_blocks: MopTracker fallback block traversal budget.
             Defaults to one, preserving the existing local/cross-edge scope.
-        max_paths: MopTracker fallback path budget. Defaults to one, so a
-            caller never receives a definition from an ambiguous path unless
-            it explicitly opts into broader exploration.
+        max_paths: MopTracker fallback path budget. A larger budget widens the
+            search but never admits a definition from an ambiguous path.
 
     Returns:
         The AST of the defining instruction's RHS, or None if not found
@@ -1260,7 +1311,23 @@ def resolve_mop_to_ast(
         logger.debug("resolve_mop_to_ast: No history found for %s", format_mop_t(mop))
         return None
 
-    # Get the first (and only) history
+    # A history follows one path, but callers treat the result as the value on
+    # every path. Accept a definition only with matching value numbers or proof
+    # that no other definition or clobber can reach the use.
+    def _is_admissible(def_ins: ida_hexrays.minsn_t) -> bool:
+        admissible = _is_same_value(
+            def_ins.d, mop
+        ) or _is_sole_reaching_definition(
+            def_ins, mop, blk, ins, max_predecessor_blocks
+        )
+        if not admissible and logger.debug_on:
+            logger.debug(
+                "resolve_mop_to_ast: rejected path-local definition of %s: %s",
+                format_mop_t(mop),
+                format_minsn_t(def_ins),
+            )
+        return admissible
+
     history = histories[0]
 
     # Look for the *nearest* defining instruction in the history.
@@ -1274,14 +1341,10 @@ def resolve_mop_to_ast(
             if def_ins.d is not None and def_ins.d.t == mop.t:
                 # For registers, check if it's the same register
                 if mop.t == ida_hexrays.mop_r and (
-                    def_ins.d.r == mop.r
-                    or (
-                        int(getattr(def_ins.d, "valnum", 0) or 0) != 0
-                        and int(getattr(mop, "valnum", 0) or 0) != 0
-                        and int(def_ins.d.valnum) == int(mop.valnum)
-                        and int(def_ins.d.size) == int(mop.size)
-                    )
+                    def_ins.d.r == mop.r or _is_same_value(def_ins.d, mop)
                 ):
+                    if not _is_admissible(def_ins):
+                        return None
                     # Build AST from the instruction's source operands
                     ast = _call_result_ast(
                         def_ins,
@@ -1305,21 +1368,13 @@ def resolve_mop_to_ast(
                 # For stack variables, compare the stack offset
                 elif mop.t == ida_hexrays.mop_S:
                     try:
-                        destination_offset = def_ins.d.s.off
-                        requested_offset = mop.s.off
-                        destination_valnum = def_ins.d.valnum
-                        requested_valnum = mop.valnum
-                        destination_size = def_ins.d.size
-                        requested_size = mop.size
+                        same_offset = def_ins.d.s.off == mop.s.off
                     except AttributeError:
                         continue
-                    stack_matches = destination_offset == requested_offset or (
-                        int(destination_valnum or 0) != 0
-                        and int(requested_valnum or 0) != 0
-                        and int(destination_valnum) == int(requested_valnum)
-                        and int(destination_size) == int(requested_size)
-                    )
+                    stack_matches = same_offset or _is_same_value(def_ins.d, mop)
                     if stack_matches:
+                        if not _is_admissible(def_ins):
+                            return None
                         ast = _call_result_ast(
                             def_ins,
                             getattr(blk_info, "blk", blk),

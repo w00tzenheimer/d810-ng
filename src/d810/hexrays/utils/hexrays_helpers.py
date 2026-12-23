@@ -808,11 +808,22 @@ def mop_quick_key_ignore_size(op: ida_hexrays.mop_t) -> str:
     return f"t:{t}"
 
 
+# Operand kinds whose quick key identifies the operand rather than a bucket.
+_EXACT_QUICK_KEY_TYPES = frozenset(
+    {
+        ida_hexrays.mop_n,
+        ida_hexrays.mop_v,
+        ida_hexrays.mop_S,
+        ida_hexrays.mop_r,
+    }
+)
+
+
 def structural_mop_hash(op: ida_hexrays.mop_t, func_entry_ea: int = 0) -> int:
     """Use Cython fast hasher if available; fallback to Python quick key.
 
-    This returns a 64-bit int when Cython is present; otherwise a Python hash
-    of the quick key which is still cheap and avoids dstr().
+    This returns a 64-bit int when Cython is present. The Python fallback uses
+    the quick key when it is exact and otherwise includes ``dstr()``.
     """
     # Validate mop_t object before attempting to hash it
     # Check if the object has the essential 't' attribute to detect invalid SWIG objects
@@ -820,13 +831,31 @@ def structural_mop_hash(op: ida_hexrays.mop_t, func_entry_ea: int = 0) -> int:
         # Invalid or freed SWIG object - return a sentinel hash
         return hash(("invalid_mop", id(op)))
 
+    # The native hasher accepts only real operands. AST leaves carry a
+    # MopSnapshot, so hash the operand it owns; otherwise every nested
+    # expression with the same opcode would share the bucket key below.
+    owned = getattr(op, "owned_mop", None)
+    if owned is not None:
+        op = owned
+
     if cy_hash_mop is not None:
         try:
             return int(cy_hash_mop(op, func_entry_ea))
         except Exception:
             # Fall through to Python implementation
             pass
-    return hash(mop_quick_key_ignore_size(op))
+    if op.t in _EXACT_QUICK_KEY_TYPES:
+        return hash(mop_quick_key_ignore_size(op))
+
+    # The quick key is only a bucket for the remaining kinds. Callers use this
+    # hash as an identity, so add the operand's full structure.
+    to_cache_key = getattr(op, "to_cache_key", None)
+    if callable(to_cache_key) and op.t in (ida_hexrays.mop_b, ida_hexrays.mop_h):
+        return hash(to_cache_key())
+    try:
+        return hash((mop_quick_key_ignore_size(op), op.size, op.dstr()))
+    except Exception:
+        return hash(("opaque_mop", id(op)))
 
 
 def equal_bnot_cst(lo: ida_hexrays.mop_t, ro: ida_hexrays.mop_t, mop_size=None) -> bool:

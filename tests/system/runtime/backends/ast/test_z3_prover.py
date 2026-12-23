@@ -1881,7 +1881,7 @@ class TestZ3MopProverAPI:
         source.dstr = lambda: "definition"
         definition = SimpleNamespace(
             opcode=ida_hexrays.m_add,
-            d=SimpleNamespace(t=ida_hexrays.mop_r, r=7),
+            d=SimpleNamespace(t=ida_hexrays.mop_r, r=7, size=4, valnum=13),
             ea=0x1000,
             source=source,
         )
@@ -1910,7 +1910,7 @@ class TestZ3MopProverAPI:
 
         monkeypatch.setattr(def_search, "minsn_to_ast", _build_definition)
 
-        mop = SimpleNamespace(t=ida_hexrays.mop_r, size=4, r=7)
+        mop = SimpleNamespace(t=ida_hexrays.mop_r, size=4, r=7, valnum=13)
         block = SimpleNamespace(mba=None, serial=1)
         instruction = SimpleNamespace(ea=0x2000, prev=None)
 
