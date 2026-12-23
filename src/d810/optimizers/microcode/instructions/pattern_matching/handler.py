@@ -37,6 +37,7 @@ from d810.optimizers.microcode.instructions.pattern_matching.engine import (
 optimizer_logger = getLogger("d810.optimizer")
 pattern_search_logger = getLogger("d810.pattern_search")
 _CANONICAL_FALLBACK_COMPARISON_BUDGET = 256
+_TRACKER_RESOLUTION_DEPTH = 6
 
 if typing.TYPE_CHECKING:
     from d810.core import OptimizationStatistics
@@ -729,13 +730,19 @@ class PatternOptimizer(InstructionOptimizer):
         try:
             # Reuse the tracker-aware AST resolver already used by Z3 helpers.
             from d810.evaluator.hexrays_microcode.def_search import (
+                is_operand_current_at,
                 recursively_resolve_ast,
             )
         except Exception:
             return None
         try:
             resolved = recursively_resolve_ast(
-                ast, blk, ins, depth=0, max_depth=6, cache={}
+                ast,
+                blk,
+                ins,
+                depth=0,
+                max_depth=_TRACKER_RESOLUTION_DEPTH,
+                cache={},
             )
         except Exception:
             return None
@@ -756,6 +763,20 @@ class PatternOptimizer(InstructionOptimizer):
                     format_minsn_t(ins),
                 )
             return None
+        # An older version is replayable only while its storage still holds it.
+        for leaf in resolved.get_leaf_list():
+            mop = getattr(leaf, "mop", None)
+            if mop is None or mop.t == ida_hexrays.mop_n:
+                continue
+            if not is_operand_current_at(
+                mop, blk, ins, max_predecessor_blocks=_TRACKER_RESOLUTION_DEPTH
+            ):
+                if trace_tracker_resolution:
+                    optimizer_logger.debug(
+                        "[PatternOptimizer] tracker operand overwritten before %s; refusing fallback",
+                        format_minsn_t(ins),
+                    )
+                return None
         if trace_tracker_resolution:
             optimizer_logger.debug(
                 "[PatternOptimizer] tracker resolved %s -> %s",
@@ -824,9 +845,8 @@ class PatternOptimizer(InstructionOptimizer):
         Every non-constant register/stack leaf must carry a positive native
         value number. The rewritten instruction destination must carry one as
         well, and a leaf that aliases that destination must be an explicitly
-        older version. This distinguishes a safe LOCOPT+ versioned replacement
-        from the PREOPT corruption where a borrowed register is read after it
-        has been overwritten.
+        older version. The caller must still prove that each leaf's storage has
+        not been overwritten since that version was read.
         """
 
         destination = cls._storage_version(getattr(ins, "d", None))

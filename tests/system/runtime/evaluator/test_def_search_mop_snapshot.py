@@ -283,6 +283,44 @@ def test_call_destination_valnum_match_is_accepted_when_identity_matches(monkeyp
     assert result.value_ref.location.key == destination.reg
 
 
+def test_value_number_match_in_another_block_is_rejected(monkeypatch):
+    """Hex-Rays numbers values per block, so equal numbers there prove nothing."""
+
+    assignment, _call, _destination, block, use = _call_result_test_parts(valnum=13)
+    use.r = 99
+    use_block = SimpleNamespace(
+        mba=SimpleNamespace(maturity=ida_hexrays.MMAT_GLBOPT1),
+        serial=block.serial + 1,
+    )
+    monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+
+    class Tracker:
+        @staticmethod
+        def reset():
+            return None
+
+        def __init__(self, *_args, **_kwargs):
+            return None
+
+        def search_backward(self, *_args):
+            return [
+                SimpleNamespace(
+                    history=[SimpleNamespace(blk=block, ins_list=(assignment,))]
+                )
+            ]
+
+    monkeypatch.setitem(
+        def_search.sys.modules,
+        "d810.evaluator.hexrays_microcode.tracker",
+        SimpleNamespace(MopTracker=Tracker),
+    )
+
+    assert (
+        def_search.resolve_mop_to_ast(use, use_block, SimpleNamespace(ea=0x401100))
+        is None
+    )
+
+
 def test_rotate_helper_call_uses_pure_evaluator_not_generic_call_leaf(monkeypatch):
     assignment, call, _destination, block, use = _call_result_test_parts()
     call.l = SimpleNamespace(t=ida_hexrays.mop_h, helper="__ROL4")

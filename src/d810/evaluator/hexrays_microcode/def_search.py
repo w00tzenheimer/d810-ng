@@ -536,7 +536,7 @@ def _terminal_proof_origin(
     if width <= 0:
         return None
 
-    current = blk
+    current = _containing_block(blk, ins) or blk
     before = ins
     visited: set[int] = set()
     for depth in range(max_predecessor_blocks + 1):
@@ -643,6 +643,43 @@ def _microcode_instruction_identity(
     except (AttributeError, TypeError, ValueError):
         instruction_pointer = id(ins)
     return block_serial, instruction_pointer
+
+
+def _instruction_pointer(ins: ida_hexrays.minsn_t) -> int:
+    return _microcode_instruction_identity(None, ins)[1]
+
+
+def _containing_block(
+    blk: ida_hexrays.mblock_t,
+    ins: ida_hexrays.minsn_t,
+) -> ida_hexrays.mblock_t | None:
+    """Return the block that contains *ins*, trying the hint *blk* first.
+
+    Recursive resolution moves *ins* to a definition that can sit in a
+    predecessor while the caller still passes the block of the original use.
+    Searching from that stale block would restart at the predecessor's tail and
+    pick up writes that happen after *ins*. The result is ``None`` for a nested
+    or detached instruction, which no block contains.
+    """
+
+    try:
+        first = ins
+        while first.prev is not None:
+            first = first.prev
+        head = _instruction_pointer(first)
+        if blk.head is not None and _instruction_pointer(blk.head) == head:
+            return blk
+        mba = blk.mba
+        for serial in range(int(mba.qty)):
+            candidate = mba.get_mblock(serial)
+            if (
+                candidate.head is not None
+                and _instruction_pointer(candidate.head) == head
+            ):
+                return candidate
+    except (AttributeError, TypeError, ValueError):
+        pass
+    return None
 
 
 def _materialize_mop_for_tracking(
@@ -1102,7 +1139,11 @@ def resolve_mop_via_predecessors(
 
 
 def _is_same_value(def_mop: object, use_mop: object) -> bool:
-    """Return whether Hex-Rays gave both operands the same known value number."""
+    """Return whether both operands have the same known value number.
+
+    Hex-Rays numbers values per block, so this is meaningful only for operands
+    of the same block.
+    """
 
     try:
         value_number = int(use_mop.valnum)
@@ -1151,6 +1192,93 @@ def _is_sole_reaching_definition(
     except Exception as exc:
         logger.debug("sole reaching definition check failed: %s", exc)
     return False
+
+
+def operand_text_key(mop: object) -> tuple[int, int, str] | None:
+    """Identify a versioned operand by kind, size and text (with value number)."""
+
+    try:
+        native = getattr(mop, "owned_mop", None) or mop
+        return int(native.t), int(native.size), str(native.dstr())
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+class _OperandReadCollector(ida_hexrays.mop_visitor_t):
+    """Record whether an instruction mentions one versioned operand."""
+
+    def __init__(self, key: tuple[int, int, str]) -> None:
+        super().__init__()
+        self._key = key
+        self.found = False
+
+    def visit_mop(self, op: ida_hexrays.mop_t, _type: object, _target: bool) -> int:
+        if (
+            op.t == self._key[0]
+            and op.size == self._key[1]
+            and operand_text_key(op) == self._key
+        ):
+            self.found = True
+            return 1
+        return 0
+
+
+def is_operand_current_at(
+    mop: ida_hexrays.mop_t | MopSnapshot,
+    blk: ida_hexrays.mblock_t,
+    ins: ida_hexrays.minsn_t,
+    *,
+    max_predecessor_blocks: int = 1,
+) -> bool:
+    """Prove that reading *mop* at *ins* yields the version it was taken from.
+
+    A resolved AST can carry an operand read by an earlier instruction. Its
+    storage may since have been overwritten. Value numbers are per block, so
+    every block that mentions this version is a possible origin, and none of
+    them may be separated from *ins* by another write.
+    """
+
+    key = operand_text_key(mop)
+    if key is None:
+        return False
+    valnum = int(getattr(mop, "valnum", 0) or 0)
+    current = blk
+    before: ida_hexrays.minsn_t | None = ins
+    overwritten = False
+    found = False
+    visited: set[int] = set()
+    try:
+        owner = _containing_block(blk, ins)
+        if owner is None or owner.serial != blk.serial:
+            return False
+        for depth in range(max_predecessor_blocks + 1):
+            if int(current.serial) in visited:
+                break
+            visited.add(int(current.serial))
+            collector = _OperandReadCollector(key)
+            candidate = ins if depth == 0 else current.tail
+            while candidate is not None and not collector.found:
+                candidate.for_all_ops(collector)
+                candidate = candidate.prev
+            if not overwritten:
+                nearest = find_def_in_block(mop, current, before)
+            if collector.found:
+                found = True
+                if overwritten:
+                    return False
+                if nearest is not None and not (
+                    valnum > 0 and operand_text_key(nearest.d) == key
+                ):
+                    return False
+            overwritten = overwritten or nearest is not None
+            if current.npred() != 1:
+                break
+            current = current.mba.get_mblock(current.pred(0))
+            before = None
+    except Exception as exc:
+        logger.debug("operand currency check failed: %s", exc)
+        return False
+    return found
 
 
 def resolve_mop_to_ast(
@@ -1242,6 +1370,8 @@ def resolve_mop_to_ast(
     if mop.t not in (ida_hexrays.mop_r, ida_hexrays.mop_S):
         return None
 
+    blk = _containing_block(blk, ins) or blk
+
     # PRIMARY: Native predecessor walk (path-sensitive).
     # Only follows single-predecessor chains -- guarantees one execution path
     # from definition to use, so no wrong definitions from CFF dispatchers.
@@ -1312,12 +1442,11 @@ def resolve_mop_to_ast(
         return None
 
     # A history follows one path, but callers treat the result as the value on
-    # every path. Accept a definition only with matching value numbers or proof
-    # that no other definition or clobber can reach the use.
-    def _is_admissible(def_ins: ida_hexrays.minsn_t) -> bool:
-        admissible = _is_same_value(
-            def_ins.d, mop
-        ) or _is_sole_reaching_definition(
+    # every path. Accept a definition only with matching value numbers in the
+    # block of the use, or proof that no other definition or clobber can reach
+    # the use.
+    def _is_admissible(def_ins: ida_hexrays.minsn_t, same_value: bool) -> bool:
+        admissible = same_value or _is_sole_reaching_definition(
             def_ins, mop, blk, ins, max_predecessor_blocks
         )
         if not admissible and logger.debug_on:
@@ -1335,20 +1464,25 @@ def resolve_mop_to_ast(
     # info, so iterate in reverse to pick the reaching definition closest to
     # the use site (ins) rather than an older overwritten definition.
     for blk_info in reversed(history.history):
+        def_blk = getattr(blk_info, "blk", blk)
+        in_use_block = getattr(def_blk, "serial", None) == getattr(
+            blk, "serial", None
+        )
         for def_ins in reversed(blk_info.ins_list):
             # Check if this instruction defines our mop
             # The defining instruction writes to our mop as its destination
             if def_ins.d is not None and def_ins.d.t == mop.t:
+                same_value = in_use_block and _is_same_value(def_ins.d, mop)
                 # For registers, check if it's the same register
                 if mop.t == ida_hexrays.mop_r and (
-                    def_ins.d.r == mop.r or _is_same_value(def_ins.d, mop)
+                    def_ins.d.r == mop.r or same_value
                 ):
-                    if not _is_admissible(def_ins):
+                    if not _is_admissible(def_ins, same_value):
                         return None
                     # Build AST from the instruction's source operands
                     ast = _call_result_ast(
                         def_ins,
-                        getattr(blk_info, "blk", blk),
+                        def_blk,
                         call_result_refiner=call_result_refiner,
                         node_budget=node_budget,
                     )
@@ -1371,13 +1505,13 @@ def resolve_mop_to_ast(
                         same_offset = def_ins.d.s.off == mop.s.off
                     except AttributeError:
                         continue
-                    stack_matches = same_offset or _is_same_value(def_ins.d, mop)
+                    stack_matches = same_offset or same_value
                     if stack_matches:
-                        if not _is_admissible(def_ins):
+                        if not _is_admissible(def_ins, same_value):
                             return None
                         ast = _call_result_ast(
                             def_ins,
-                            getattr(blk_info, "blk", blk),
+                            def_blk,
                             call_result_refiner=call_result_refiner,
                             node_budget=node_budget,
                         )

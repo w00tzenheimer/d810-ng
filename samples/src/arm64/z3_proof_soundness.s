@@ -1,8 +1,7 @@
-// Ordinary (not obfuscated) AArch64 code whose predicates look constant to an
-// unsound proof. D810 must leave both functions alone.
+// AArch64 code that an unsound definition search rewrites incorrectly.
 //
-// Written in assembly because clang may lower the null checks to cbz instead of
-// ccmp. Build on macOS from samples/:
+// Written in assembly to keep the exact register reuse each case depends on.
+// Build on macOS from samples/:
 //   clang -arch arm64 -dynamiclib \
 //     -install_name @rpath/z3_proof_soundness_arm64.dylib \
 //     -o bins/z3_proof_soundness_arm64.dylib src/arm64/z3_proof_soundness.s
@@ -49,4 +48,49 @@ _clamped_window:
     add     w9, w1, w8
     cmp     x8, x10
     csel    w0, w10, w9, hi
+    ret
+
+// uint64_t sum_reused_register(uint64_t a, uint64_t b, uint64_t c, ...)
+//
+// Returns a + b + c, written as a + ((b ^ c) + 2 * (b & c)). gcc -O0 output for
+// mba_shape_reassociation_02: x1 holds b, then b ^ c, before the addition.
+    .globl _sum_reused_register
+    .p2align 2
+_sum_reused_register:
+    sub     sp, sp, #64
+    str     x0, [sp, #56]
+    str     x1, [sp, #48]
+    str     x2, [sp, #40]
+    str     x3, [sp, #32]
+    str     x4, [sp, #24]
+    str     x5, [sp, #16]
+    str     x6, [sp, #8]
+    str     x7, [sp]
+    ldr     x1, [sp, #48]
+    ldr     x0, [sp, #40]
+    eor     x1, x1, x0
+    ldr     x2, [sp, #48]
+    ldr     x0, [sp, #40]
+    and     x0, x2, x0
+    lsl     x0, x0, #1
+    add     x1, x1, x0
+    ldr     x0, [sp, #56]
+    add     x0, x1, x0
+    add     sp, sp, #64
+    ret
+
+// int difference_before_overwrite(int a, int b, int c)
+//
+// w9 = a - b is computed before w1 is overwritten with a, and tested in the
+// next block. Reading w1 after the overwrite makes the difference zero.
+    .globl _difference_before_overwrite
+    .p2align 2
+_difference_before_overwrite:
+    sub     w9, w0, w1
+    mov     w1, w0
+    cbz     w2, 1f
+    cbz     w9, 1f
+    mov     w0, #7
+    ret
+1:  add     w0, w1, #3
     ret

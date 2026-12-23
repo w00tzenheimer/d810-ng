@@ -123,8 +123,11 @@ def test_tracker_fallback_rejects_unversioned_borrowed_register_at_locopt(monkey
     assert optimizer._resolve_ast_with_tracker(blk, ins, raw_ast) is None
 
 
-def test_tracker_fallback_accepts_native_versioned_locopt_provenance(monkeypatch):
-    """LOCOPT tracker matching remains available when native versions prove it."""
+@pytest.mark.parametrize("operands_current", [True, False])
+def test_tracker_fallback_requires_current_versioned_operands(
+    monkeypatch, operands_current
+):
+    """A versioned operand is replayable only while its storage still holds it."""
 
     optimizer = bare_pattern_optimizer(
         _use_tracker_resolution_fallback=True,
@@ -149,8 +152,14 @@ def test_tracker_fallback_accepts_native_versioned_locopt_provenance(monkeypatch
         lambda *_args, **_kwargs: resolved_ast,
         raising=False,
     )
+    monkeypatch.setattr(
+        def_search,
+        "is_operand_current_at",
+        lambda *_args, **_kwargs: operands_current,
+    )
 
-    assert optimizer._resolve_ast_with_tracker(blk, ins, raw_ast) is resolved_ast
+    resolved = optimizer._resolve_ast_with_tracker(blk, ins, raw_ast)
+    assert resolved is (resolved_ast if operands_current else None)
 
 
 def test_direct_locopt_match_preempts_tracker_provenance_gate(monkeypatch):
