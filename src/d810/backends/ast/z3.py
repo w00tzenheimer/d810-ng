@@ -144,27 +144,72 @@ def get_solver() -> z3.Solver:
     return s
 
 
+class _BoundedQuerySolvers(threading.local):
+    """Idle solvers for bounded queries, one per policy, owned by one thread.
+
+    The first ``push`` on a new Z3 solver builds its incremental core, which
+    costs more than most of our queries.  A solver whose scopes have all been
+    popped holds no assertions, so the next query can start from it.
+    """
+
+    def __init__(self) -> None:
+        self._solvers: dict[Z3ProofPolicy, z3.Solver] = {}
+        self._generation = -1
+
+    def acquire(self, policy: Z3ProofPolicy) -> z3.Solver:
+        """Return an empty solver limited by ``policy``."""
+
+        generation = _BOUNDED_QUERY_RESULT_CACHE_GENERATION
+        if generation != self._generation:
+            self._solvers.clear()
+            self._generation = generation
+        solver = self._solvers.get(policy)
+        if solver is not None and _is_empty_solver(solver):
+            return solver
+        solver = z3.Solver()
+        solver.set(timeout=policy.proof_timeout_ms)
+        self._solvers[policy] = solver
+        return solver
+
+    def discard(self, solver: object) -> None:
+        """Forget ``solver`` so that no later query starts from its state."""
+
+        for policy, candidate in tuple(self._solvers.items()):
+            if candidate is solver:
+                del self._solvers[policy]
+
+
+def _is_empty_solver(solver: z3.Solver) -> bool:
+    return solver.num_scopes() == 0 and len(solver.assertions()) == 0
+
+
+_BOUNDED_QUERY_SOLVERS = _BoundedQuerySolvers()
+
+
 def _new_query_solver(
     policy: Z3ProofPolicy | None, solver: z3.Solver | None = None
 ) -> z3.Solver:
     """Return the solver for one query.
 
-    Policy-scoped proofs always receive a fresh solver.  In particular, they
-    never mutate the process-global ``get_solver()`` instance, even when a
-    caller supplies a solver for an unbounded compatibility query.
+    Policy-scoped proofs always receive a solver without assertions of its own;
+    callers must add theirs inside ``push``/``pop``.  They never mutate the
+    process-global ``get_solver()`` instance, and a caller-supplied solver is
+    copied into a new one rather than reused.
     """
 
     if policy is None:
         return solver if solver is not None else get_solver()
 
+    if solver is None:
+        return _BOUNDED_QUERY_SOLVERS.acquire(policy)
+
     query_solver = z3.Solver()
-    if solver is not None:
-        try:
-            query_solver.add(*solver.assertions())
-        except Exception as exc:
-            raise D810Z3Exception(
-                "bounded proof solver must expose copyable assertions"
-            ) from exc
+    try:
+        query_solver.add(*solver.assertions())
+    except Exception as exc:
+        raise D810Z3Exception(
+            "bounded proof solver must expose copyable assertions"
+        ) from exc
     query_solver.set(timeout=policy.proof_timeout_ms)
     return query_solver
 
@@ -177,7 +222,7 @@ _BOUNDED_QUERY_RESULT_CACHE_GENERATION = 0
 
 
 def _clear_bounded_query_result_cache() -> None:
-    """Drop exact final-query results at the decompilation boundary."""
+    """Drop query results and idle solvers at the decompilation boundary."""
 
     global _BOUNDED_QUERY_RESULT_CACHE_GENERATION
     with _BOUNDED_QUERY_RESULT_CACHE_LOCK:
@@ -203,12 +248,28 @@ def _check_bounded_query(
     Only the complete serialized SMT-LIB problem (including declarations) is
     equality.  Hashes, operand renderings, EAs, and graph coordinates are
     deliberately not identities.
-    Callers may enable reuse only for a fresh solver configured solely by the
-    supplied immutable policy; externally supplied solvers remain ineligible.
+    Callers may enable reuse only for a solver that held no assertions before
+    this query and is configured solely by the supplied immutable policy;
+    externally supplied solvers remain ineligible.
     """
 
     if not cache_allowed or policy is None:
         return solver.check()
+    try:
+        result = _check_cached_query(solver, policy)
+    except BaseException:
+        _BOUNDED_QUERY_SOLVERS.discard(solver)
+        raise
+    if result not in (z3.sat, z3.unsat):
+        # An interrupted search can leave work behind that would change how far
+        # the next query gets within its time limit.
+        _BOUNDED_QUERY_SOLVERS.discard(solver)
+    return result
+
+
+def _check_cached_query(solver: z3.Solver, policy: Z3ProofPolicy) -> object:
+    """Return the session's result for this exact query, solving it if new."""
+
     with _BOUNDED_QUERY_RESULT_CACHE_LOCK:
         generation = _BOUNDED_QUERY_RESULT_CACHE_GENERATION
     try:

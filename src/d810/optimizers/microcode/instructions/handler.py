@@ -176,6 +176,25 @@ class InstructionOptimizationRule(OptimizationRule, Registrant, abc.ABC):
         return self.check_and_replace(blk, ins)
 
 
+def _can_match_root_opcode(
+    patterns: typing.Iterable[AstNode], instruction: ida_hexrays.minsn_t
+) -> bool:
+    """Return False only when no pattern can match the instruction's AST.
+
+    A pattern node matches only an AST node with the same opcode, and
+    ``minsn_to_ast`` keeps the instruction's opcode at the root.  The exception
+    is ``m_call``: a rotate helper call without arguments becomes the AST of its
+    destination.
+    """
+    opcode = instruction.opcode
+    if opcode == ida_hexrays.m_call:
+        return True
+    return any(
+        pattern and (not pattern.is_node() or pattern.opcode == opcode)
+        for pattern in patterns
+    )
+
+
 class GenericPatternRule(InstructionOptimizationRule):
     PATTERNS: list[AstNode] | None = None
 
@@ -201,6 +220,10 @@ class GenericPatternRule(InstructionOptimizationRule):
 
     def get_valid_candidates(self, instruction: ida_hexrays.minsn_t, stop_early=True):
         valid_candidates = []
+        # Building the AST costs far more than comparing opcodes, and most rules
+        # cannot match most instructions.
+        if not _can_match_root_opcode(self.pattern_candidates, instruction):
+            return []
         tmp = minsn_to_ast(instruction)
         if tmp is None:
             return []
