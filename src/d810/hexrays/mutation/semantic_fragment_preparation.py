@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from d810.hexrays.ir.native_identity import NativeIdentity, native_object_identity
 from d810.core.typing import Mapping
 from d810.hexrays.ir.flag_queries import (
     ConditionCodeQueryUnavailable,
@@ -150,11 +151,11 @@ def sdk_owned_call(owner: object | None) -> object | None:
     if owner is None:
         return None
     pending = [owner]
-    visited: set[int] = set()
+    visited: set[NativeIdentity] = set()
     calls: list[object] = []
     while pending:
         instruction = pending.pop()
-        identity = id(instruction)
+        identity = native_object_identity(instruction)
         if identity in visited:
             continue
         visited.add(identity)

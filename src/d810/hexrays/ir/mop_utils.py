@@ -234,14 +234,13 @@ _VALNUM_NAME_CACHE: dict[int, str] = {}
 
 @functools.lru_cache(maxsize=16384)
 def _cached_stack_var_name(
-    mop_identity: int,  #  not used in the function but we need this bad boy for caching
     t: int,
     reg_or_off: int,
     size: int,
     valnum: int,
     frame_size: int | None,
 ) -> str:
-    """Compute & cache printable variable names (identity-based)."""
+    """Compute & cache printable variable names."""
     if t == ida_hexrays.mop_S:
         if frame_size is not None and frame_size >= reg_or_off:
             disp = frame_size - reg_or_off
@@ -266,10 +265,10 @@ def get_stack_var_name(mop: ida_hexrays.mop_t) -> str | None:
     if mop.t == ida_hexrays.mop_S:
         frame_size = _get_mba_frame_size(getattr(mop.s, "mba", None))
         name = _cached_stack_var_name(
-            id(mop), mop.t, mop.s.off, mop.size, mop.valnum, frame_size
+            mop.t, mop.s.off, mop.size, mop.valnum, frame_size
         )
     elif mop.t == ida_hexrays.mop_r:
-        name = _cached_stack_var_name(id(mop), mop.t, mop.r, mop.size, mop.valnum, None)
+        name = _cached_stack_var_name(mop.t, mop.r, mop.size, mop.valnum, None)
     else:
         return None
     return name

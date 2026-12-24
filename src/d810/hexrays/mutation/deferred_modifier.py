@@ -196,6 +196,8 @@ import hashlib
 import re
 import uuid
 
+from d810.hexrays.ir.native_identity import native_object_identity
+from d810.hexrays.ir.block_instructions import iter_block_instructions
 from d810.core.typing import TYPE_CHECKING, Callable, Collection, Iterable
 import os
 import time
@@ -1486,16 +1488,7 @@ class DeferredGraphModifier:
     def _instruction_batch_body(block: object) -> tuple[object, ...]:
         """Capture a block's current body once, preserving native ordinal."""
 
-        body: list[object] = []
-        instruction = getattr(block, "head", None)
-        seen: set[int] = set()
-        while instruction is not None and id(instruction) not in seen:
-            seen.add(id(instruction))
-            body.append(instruction)
-            if instruction is getattr(block, "tail", None):
-                break
-            instruction = getattr(instruction, "next", None)
-        return tuple(body)
+        return tuple(iter_block_instructions(block))
 
     @staticmethod
     def _instruction_batch_anchor_matches(
@@ -1684,7 +1677,7 @@ class DeferredGraphModifier:
                 instruction.swap(replacement.replacement)
                 swapped.append((instruction, replacement.replacement))
             for block in {
-                id(block): block
+                native_object_identity(block): block
                 for _ordinal, block, _instruction, _edit in materialized
             }.values():
                 block.mark_lists_dirty()
@@ -1711,7 +1704,7 @@ class DeferredGraphModifier:
                         block.remove_from_block(helper)
                     self._instruction_batch_free_kregs(self.mba, ledger)
                     for block in {
-                        id(block): block
+                        native_object_identity(block): block
                         for _ordinal, block, _instruction, _edit in materialized
                     }.values():
                         block.mark_lists_dirty()

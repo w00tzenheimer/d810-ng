@@ -376,9 +376,10 @@ def _iter_block_insns(blk: object):
     if head is None:
         return
     current = head
-    seen: set[int] = set()
+    # Holding each instruction keeps its id from being given to a later one.
+    seen: dict[int, object] = {}
     while current is not None and id(current) not in seen:
-        seen.add(id(current))
+        seen[id(current)] = current
         yield current
         if current is tail:
             break

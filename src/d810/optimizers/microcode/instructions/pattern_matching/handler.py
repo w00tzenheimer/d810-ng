@@ -772,13 +772,15 @@ class PatternOptimizer(InstructionOptimizer):
         # An older version is replayable only while its storage still holds it.
         # Resolution shares subtrees, so one operand can be a leaf thousands of
         # times. Its answer is the same each time: nothing changes in this loop.
-        checked_mops: set[int] = set()
+        checked_mops: list[object] = []
         checked_versions: set[tuple] = set()
         for leaf in resolved.get_leaf_list():
             mop = getattr(leaf, "mop", None)
-            if mop is None or mop.t == ida_hexrays.mop_n or id(mop) in checked_mops:
+            if mop is None or mop.t == ida_hexrays.mop_n:
                 continue
-            checked_mops.add(id(mop))
+            if any(mop is checked for checked in checked_mops):
+                continue
+            checked_mops.append(mop)
             version = (operand_text_key(mop), getattr(mop, "valnum", None))
             if version in checked_versions:
                 continue

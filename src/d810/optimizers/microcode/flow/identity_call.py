@@ -23,6 +23,7 @@ Ported from the copycat project's identity_call.h/.cpp.
 from __future__ import annotations
 
 import dataclasses
+from d810.hexrays.ir.native_identity import NativeIdentity, native_object_identity
 from d810.core.typing import TYPE_CHECKING
 
 import ida_funcs
@@ -237,7 +238,7 @@ class IdentityCallResolver(FlowOptimizationRule):
         self.max_search_instructions = 30
         self.maturities = []
         self._call_rewriter = None
-        self._processed_mba_keys: set[tuple[int, int]] = set()
+        self._processed_mba_keys: set[tuple[NativeIdentity, int]] = set()
 
         if True:
             self._call_rewriter = IndirectCallResolver()
@@ -295,7 +296,7 @@ class IdentityCallResolver(FlowOptimizationRule):
 
         # Process once per (mba object, maturity), regardless of first block
         # callback ordering. Hex-Rays does not guarantee blk 0 is visited first.
-        process_key = (id(mba), int(mba.maturity))
+        process_key = (native_object_identity(mba), int(mba.maturity))
         if process_key in self._processed_mba_keys:
             return 0
         self._processed_mba_keys.add(process_key)

@@ -17,6 +17,7 @@ import weakref
 import idaapi
 import ida_hexrays
 
+from d810.hexrays.ir.native_identity import native_object_identity
 from d810.core import CythonMode, getLogger, typing
 from d810.evaluator.hexrays_microcode.forward_dataflow import (
     FixpointDidNotConverge,
@@ -655,7 +656,7 @@ class ForwardConstantPropagationRule(FlowOptimizationRule):
         known_opcodes = known_int_constants("m_")
 
         def scan_instruction(ins: object, seen_instructions: set[int]) -> bool:
-            marker = id(ins)
+            marker = native_object_identity(ins)
             if marker in seen_instructions:
                 return True
             seen_instructions.add(marker)
@@ -682,7 +683,7 @@ class ForwardConstantPropagationRule(FlowOptimizationRule):
         ) -> bool:
             if op is None:
                 return True
-            marker = id(op)
+            marker = native_object_identity(op)
             if marker in seen_operands:
                 return True
             seen_operands.add(marker)
@@ -728,7 +729,7 @@ class ForwardConstantPropagationRule(FlowOptimizationRule):
                 block = mba.get_mblock(block_index)
                 if block is None:
                     return True
-                block_marker = id(block)
+                block_marker = native_object_identity(block)
                 if block_marker in seen_blocks:
                     return True
                 seen_blocks.add(block_marker)

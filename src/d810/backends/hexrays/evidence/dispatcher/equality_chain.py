@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from d810.hexrays.ir.block_instructions import iter_block_instructions
 from d810.backends.hexrays import (
     condition_chain_runtime as _hexrays_condition_chain_runtime,
 )
@@ -242,20 +243,10 @@ class _BlockView:
         return _insn_snapshot_from_live(tail, self._opcode_names, self._mop_type_names)
 
     def _iter_live_insns(self):
-        head = getattr(self._blk, "head", None)
-        tail = getattr(self._blk, "tail", None)
-        if head is None:
-            return
-        current = head
-        seen: set[int] = set()
-        while current is not None and id(current) not in seen:
-            seen.add(id(current))
+        for current in iter_block_instructions(self._blk):
             yield _insn_snapshot_from_live(
                 current, self._opcode_names, self._mop_type_names
             )
-            if current is tail:
-                break
-            current = getattr(current, "next", None)
 
     def __getattr__(self, name: str) -> object:
         return getattr(self._blk, name)

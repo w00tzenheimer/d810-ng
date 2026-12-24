@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from d810.hexrays.ir.native_identity import native_object_identity
 from d810.evaluator.hexrays_microcode.definition_rescue_backend import (
     DefinitionRescueBackend,
     HexRaysDefinitionRescueBackend,
@@ -41,7 +42,7 @@ def build_bad_while_loop_dependency_diagnostic(
     available = list(source_liveins) + [
         mop for mop in source_defs if not _mop_in_list(mop, source_liveins)
     ]
-    safe_ids = {id(ins) for ins in safe_instructions}
+    safe_ids = {native_object_identity(ins) for ins in safe_instructions}
     backend = definition_backend or HexRaysDefinitionRescueBackend()
     sccp = _LazySccp(mba, backend)
 
@@ -70,7 +71,7 @@ def build_bad_while_loop_dependency_diagnostic(
         if opcode is None:
             saw_call_or_invalid_payload = True
 
-        accepted = id(ins) in safe_ids
+        accepted = native_object_identity(ins) in safe_ids
         copied_instruction_rows.append(
             {
                 "index": index,

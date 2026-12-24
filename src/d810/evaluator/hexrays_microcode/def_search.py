@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 import ida_hexrays
 
+from d810.hexrays.ir.native_identity import native_object_identity
 from d810.core import getLogger, typing
 from d810.core.cymode import CythonMode
 from d810.analyses.data_flow.concolic.abstract_evidence import AbstractEvidence
@@ -286,7 +287,8 @@ def _call_result_value_ref(
         # can contain distinct calls while sharing an invalid EA.  Keep the
         # nested call object and source block serial in this callback-local
         # fallback so each call result remains distinct and terminal.
-        call_ea = -(((serial & 0xFFFFFFFF) << 64) | id(nested_call))
+        call_identity = native_object_identity(nested_call).value
+        call_ea = -(((serial & 0xFFFFFFFF) << 64) | call_identity)
     return ValueRef(location=location, def_site=call_ea)
 
 

@@ -4,6 +4,7 @@ import dataclasses
 import functools
 import importlib
 import weakref
+from d810.hexrays.ir.native_identity import native_object_identity
 from d810.core import typing
 from d810.core.typing import Protocol, runtime_checkable
 import ida_hexrays
@@ -335,7 +336,7 @@ class SyntheticCallReturnCache:
         Keyed by (EA, dest_size). Ensures non-zero after masking to dest size.
         """
         dest_size = getattr(ins.d, "size", 0) or 8
-        ea = getattr(ins, "ea", 0) or id(ins)
+        ea = getattr(ins, "ea", 0) or native_object_identity(ins).value
         key = (ea, dest_size)
 
         # Construct a high-tagged synthetic pointer-like value
@@ -359,7 +360,7 @@ class SyntheticCallReturnCache:
             else:
                 h = hash(format_mop_t(mop)) & self.mask
         except Exception:
-            h = id(mop) & self.mask
+            h = native_object_identity(mop).value & self.mask
         dest_size = getattr(mop, "size", 0) or 8
         key = (h, dest_size)
         tag = self.tag
@@ -384,7 +385,8 @@ class SyntheticCallReturnCache:
             A new synthetic value that is tracked and cacheable
         """
         dest_size = ins.d.size
-        key = (from_address, dest_size, getattr(ins, "ea", 0) or id(ins))
+        origin = getattr(ins, "ea", 0) or native_object_identity(ins).value
+        key = (from_address, dest_size, origin)
 
         # Compute a new synthetic value based on the address + dest size
         base = from_address ^ (dest_size << 48)
