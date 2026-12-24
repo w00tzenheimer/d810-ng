@@ -5,6 +5,8 @@ TDD: these tests are written before the implementation.
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from d810.ir.lattice import (
@@ -340,3 +342,24 @@ class TestLatticeMeetConservativeAndAggressive:
         dead2: LatticeEnv = {}
         result = aggressive.meet([case_env, dead1, dead2])
         assert result == {"state": Const(0x1, 4)}
+
+
+@pytest.mark.parametrize("default_missing", [BOTTOM, TOP])
+@pytest.mark.parametrize("custom_meet", [False, True])
+def test_env_meet_equals_the_meet_of_every_key(default_missing, custom_meet):
+    def last_wins(a, b):
+        return ("met", a, b)
+
+    value_meet = last_wins if custom_meet else lattice_meet
+    values = [None, BOTTOM, TOP, Const(1, 4), Const(2, 4), Const(1, 8)]
+    pairs = list(itertools.product(values, values))
+    a = {i: va for i, (va, _) in enumerate(pairs) if va is not None}
+    b = {i: vb for i, (_, vb) in enumerate(pairs) if vb is not None}
+    expected = {
+        key: value_meet(a.get(key, default_missing), b.get(key, default_missing))
+        for key in a.keys() | b.keys()
+    }
+
+    met = env_meet(a, b, value_meet=value_meet, default_missing=default_missing)
+
+    assert met == expected

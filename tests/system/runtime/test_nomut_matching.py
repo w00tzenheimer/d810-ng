@@ -162,6 +162,60 @@ def test_tracker_fallback_requires_current_versioned_operands(
     assert resolved is (resolved_ast if operands_current else None)
 
 
+def test_tracker_fallback_checks_each_operand_version_once(monkeypatch):
+    """Shared subtrees repeat a leaf; another version is still checked."""
+
+    optimizer = bare_pattern_optimizer(
+        _use_tracker_resolution_fallback=True,
+        _tracker_resolution_opcodes={ida_hexrays.m_sub},
+        _trace_tracker_resolution=False,
+        cur_maturity=ida_hexrays.MMAT_LOCOPT,
+    )
+    blk = SimpleNamespace(mba=SimpleNamespace(maturity=ida_hexrays.MMAT_LOCOPT))
+    ins = SimpleNamespace(
+        opcode=ida_hexrays.m_sub, d=_register_snapshot(1, valnum=9)
+    )
+    old, new = _register_mop(2, valnum=3), _register_mop(2, valnum=4)
+    resolved_ast = _resolved_register_ast(old, *[old] * 50, new)
+
+    from d810.evaluator.hexrays_microcode import def_search
+
+    checked = []
+    monkeypatch.setattr(
+        def_search, "recursively_resolve_ast", lambda *_a, **_k: resolved_ast
+    )
+    monkeypatch.setattr(
+        def_search,
+        "is_operand_current_at",
+        lambda mop, *_a, **_k: checked.append(mop.valnum) or mop is old,
+    )
+
+    assert optimizer._resolve_ast_with_tracker(blk, ins, object()) is None
+    assert checked == [3, 4]
+
+
+def test_tracker_fallback_does_not_resolve_without_a_destination(monkeypatch):
+    """The provenance gate refuses these instructions in any case."""
+
+    optimizer = bare_pattern_optimizer(
+        _use_tracker_resolution_fallback=True,
+        _tracker_resolution_opcodes={ida_hexrays.m_sub},
+        _trace_tracker_resolution=False,
+        cur_maturity=ida_hexrays.MMAT_LOCOPT,
+    )
+    blk = SimpleNamespace(mba=SimpleNamespace(maturity=ida_hexrays.MMAT_LOCOPT))
+
+    from d810.evaluator.hexrays_microcode import def_search
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("operands were resolved")
+
+    monkeypatch.setattr(def_search, "recursively_resolve_ast", unexpected)
+    ins = SimpleNamespace(opcode=ida_hexrays.m_sub, d=None)
+
+    assert optimizer._resolve_ast_with_tracker(blk, ins, object()) is None
+
+
 def test_direct_locopt_match_preempts_tracker_provenance_gate(monkeypatch):
     """The safety gate applies only to tracker fallback, never direct matches."""
 

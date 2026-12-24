@@ -93,6 +93,7 @@ def test_selected_transforms_expose_their_own_typed_option_fields() -> None:
     )
 
     assert [field.path for field in fields] == [
+        ("transform_options", "example-guessing", "write_pattern_log"),
         ("transform_options", "example-guessing", "min_nb_var"),
         ("transform_options", "example-guessing", "max_nb_var"),
         ("transform_options", "example-guessing", "min_nb_diff_opcodes"),

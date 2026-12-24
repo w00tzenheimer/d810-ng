@@ -146,13 +146,19 @@ def env_meet(
     """
     if value_meet is None:
         value_meet = lattice_meet
-    result: dict = {}
-    all_keys = a.keys() | b.keys()
-    for key in all_keys:
+    # Most entries are the same object on both sides, or on one side only. The
+    # default meet keeps those unchanged, so start from a copy of *a*.
+    keeps_equal = value_meet is lattice_meet
+    result: dict = dict(a)
+    for key, vb in b.items():
         va = a.get(key, default_missing)
-        vb = b.get(key, default_missing)
-        met = value_meet(va, vb)
-        result[key] = met
+        if keeps_equal and va is vb:
+            result[key] = vb
+        else:
+            result[key] = value_meet(va, vb)
+    if not (keeps_equal and default_missing is BOTTOM):
+        for key in a.keys() - b.keys():
+            result[key] = value_meet(a[key], default_missing)
     return result
 
 

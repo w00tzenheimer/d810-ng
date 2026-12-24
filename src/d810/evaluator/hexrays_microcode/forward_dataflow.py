@@ -19,6 +19,7 @@ Also contains two concrete domains previously in the ``domains/`` sub-package:
 from __future__ import annotations
 
 import copy
+import heapq
 from dataclasses import dataclass
 
 from d810.core.logging import getLogger
@@ -58,6 +59,27 @@ class TransferFunction(Protocol[StateT]):
     def __call__(self, node_id: int, in_state: StateT) -> StateT: ...
 
 
+def _reverse_postorder(
+    entry_node: int, successors_of: Callable[[int], Iterable[int]]
+) -> dict[int, int]:
+    """Rank the nodes reachable from the entry, predecessors first."""
+
+    seen = {entry_node}
+    postorder: list[int] = []
+    stack = [(entry_node, iter(list(successors_of(entry_node))))]
+    while stack:
+        node, successors = stack[-1]
+        for successor in successors:
+            if successor not in seen:
+                seen.add(successor)
+                stack.append((successor, iter(list(successors_of(successor)))))
+                break
+        else:
+            postorder.append(node)
+            stack.pop()
+    return {node: rank for rank, node in enumerate(reversed(postorder))}
+
+
 def run_forward_fixpoint(
     *,
     nodes: Collection[int],
@@ -73,8 +95,9 @@ def run_forward_fixpoint(
 ) -> FixpointResult[StateT]:
     """Run forward dataflow to fixpoint.
 
-    Algorithm: LIFO worklist. Entry node gets entry_state. All others start
-    at bottom. Converges when OUT stops changing for all blocks.
+    Algorithm: worklist in reverse postorder, so that a join is computed after
+    its forward predecessors. Entry node gets entry_state. All others start at
+    bottom. Converges when OUT stops changing for all blocks.
 
     Args:
         nodes: Set of node identifiers in the graph.
@@ -107,11 +130,14 @@ def run_forward_fixpoint(
     out_states: dict[int, StateT] = {n: bottom for n in nodes}
     in_states[entry_node] = entry_state
 
-    worklist: list[int] = [entry_node]
+    rank = _reverse_postorder(entry_node, successors_of)
+    worklist: list[tuple[int, int]] = [(rank[entry_node], entry_node)]
+    pending: set[int] = {entry_node}
     iterations = 0
 
     while worklist and iterations < max_iterations:
-        node = worklist.pop()  # LIFO
+        _, node = heapq.heappop(worklist)
+        pending.discard(node)
         iterations += 1
 
         preds = list(predecessors_of(node))
@@ -138,8 +164,9 @@ def run_forward_fixpoint(
         if out_new != out_states[node]:
             out_states[node] = out_new
             for succ in successors_of(node):
-                if succ not in worklist:
-                    worklist.append(succ)
+                if succ not in pending:
+                    pending.add(succ)
+                    heapq.heappush(worklist, (rank.get(succ, len(rank)), succ))
 
     converged = not worklist  # drained -> True; hit iteration cap -> False
     if not converged and raise_on_nonconvergence:

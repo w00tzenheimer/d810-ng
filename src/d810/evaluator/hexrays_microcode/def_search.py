@@ -1194,6 +1194,57 @@ def _is_sole_reaching_definition(
     return False
 
 
+def _may_write_operand(
+    mop: ida_hexrays.mop_t,
+    blk: ida_hexrays.mblock_t,
+    ins: ida_hexrays.minsn_t,
+) -> bool:
+    """Return whether *ins* itself may write the storage of *mop*."""
+
+    locations = ida_hexrays.mlist_t()
+    blk.append_use_list(locations, mop, ida_hexrays.MUST_ACCESS)
+    return locations.has_common(
+        blk.build_def_list(ins, ida_hexrays.MAY_ACCESS | ida_hexrays.FULL_XDSU)
+    )
+
+
+def _can_admit_tracker_definition(
+    mop: ida_hexrays.mop_t,
+    blk: ida_hexrays.mblock_t,
+    ins: ida_hexrays.minsn_t,
+    max_predecessor_blocks: int,
+) -> bool:
+    """Return ``False`` if no MopTracker history of *mop* can be admitted.
+
+    A definition is admitted for one of two reasons. It is the nearest writer
+    on the single-predecessor path, so there must be a writer on that path. Or
+    it has the value number of *mop* in the block of the use. The tracker gets
+    there only from a writer of *mop* in that block, at or before *ins*.
+    """
+
+    current = blk
+    before: ida_hexrays.minsn_t | None = ins
+    visited: set[int] = set()
+    try:
+        if _may_write_operand(mop, blk, ins):
+            return True
+        for _ in range(max_predecessor_blocks + 1):
+            serial = int(current.serial)
+            if serial in visited:
+                return False
+            visited.add(serial)
+            if find_def_in_block(mop, current, before) is not None:
+                return True
+            if current.npred() != 1:
+                return False
+            current = current.mba.get_mblock(current.pred(0))
+            before = None
+    except Exception as exc:
+        logger.debug("tracker precheck failed: %s", exc)
+        return True
+    return False
+
+
 def operand_text_key(mop: object) -> tuple[int, int, str] | None:
     """Identify a versioned operand by kind, size and text (with value number)."""
 
@@ -1409,6 +1460,11 @@ def resolve_mop_to_ast(
             "resolve_mop_to_ast: tracker fallback unavailable before LOCOPT for %s",
             format_mop_t(mop),
         )
+        return None
+
+    # The tracker follows everything its operands depend on, which is expensive
+    # in large functions. Skip it when its answer could not be admitted below.
+    if not _can_admit_tracker_definition(mop, blk, ins, max_predecessor_blocks):
         return None
 
     # FALLBACK: MopTracker for post-LOCOPT cases the native lookup cannot answer.

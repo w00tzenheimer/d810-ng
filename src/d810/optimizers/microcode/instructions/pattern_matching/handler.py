@@ -727,10 +727,16 @@ class PatternOptimizer(InstructionOptimizer):
                 return None
         except (TypeError, ValueError):
             return None
+        # _has_usable_tracker_provenance refuses any instruction without a
+        # versioned destination, so do not resolve its operands first. This
+        # covers nested instructions, which usually have no destination.
+        if self._storage_version(getattr(ins, "d", None)) is None:
+            return None
         try:
             # Reuse the tracker-aware AST resolver already used by Z3 helpers.
             from d810.evaluator.hexrays_microcode.def_search import (
                 is_operand_current_at,
+                operand_text_key,
                 recursively_resolve_ast,
             )
         except Exception:
@@ -764,10 +770,19 @@ class PatternOptimizer(InstructionOptimizer):
                 )
             return None
         # An older version is replayable only while its storage still holds it.
+        # Resolution shares subtrees, so one operand can be a leaf thousands of
+        # times. Its answer is the same each time: nothing changes in this loop.
+        checked_mops: set[int] = set()
+        checked_versions: set[tuple] = set()
         for leaf in resolved.get_leaf_list():
             mop = getattr(leaf, "mop", None)
-            if mop is None or mop.t == ida_hexrays.mop_n:
+            if mop is None or mop.t == ida_hexrays.mop_n or id(mop) in checked_mops:
                 continue
+            checked_mops.add(id(mop))
+            version = (operand_text_key(mop), getattr(mop, "valnum", None))
+            if version in checked_versions:
+                continue
+            checked_versions.add(version)
             if not is_operand_current_at(
                 mop, blk, ins, max_predecessor_blocks=_TRACKER_RESOLUTION_DEPTH
             ):

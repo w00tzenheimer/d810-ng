@@ -180,6 +180,7 @@ def test_selecting_mba_transforms_is_ordered_lossless_and_validated(tmp_path: Pa
     ]
     assert options["transform_options"] == {
         "example-guessing": {
+            "write_pattern_log": False,
             "min_nb_var": 1,
             "max_nb_var": 3,
             "min_nb_diff_opcodes": 3,
