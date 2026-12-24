@@ -12,9 +12,12 @@ from d810.ir.flowgraph import (
     MopSnapshot,
     OperandKind,
 )
+from d810.ir.graph_fingerprint import portable_graph_fingerprint
 from d810.ir.maturity import IRMaturity
 from d810.passes.unflatten.dispatcher_progress import (
     DispatcherProgressLedger,
+    UnchangedRoundMemo,
+    UnflattenRoundInputs,
     flowgraph_content_fingerprint,
 )
 
@@ -305,3 +308,93 @@ def test_graph_fingerprint_ignores_control_tail_rewrites_when_edges_are_unchange
     assert flowgraph_content_fingerprint(
         graph_with_tail("goto 1")
     ) == flowgraph_content_fingerprint(graph_with_tail("goto blk1"))
+
+
+def _round_graph(value: int) -> FlowGraph:
+    operand = MopSnapshot(t=2, size=4, value=value, kind=OperandKind.NUMBER)
+    insn = InsnSnapshot(
+        opcode=4, ea=0x401000, operands=(), l=operand, kind=InsnKind.MOV
+    )
+    block = BlockSnapshot(
+        serial=0,
+        block_type=1,
+        succs=(),
+        preds=(),
+        flags=0,
+        start_ea=0x401000,
+        insn_snapshots=(insn,),
+    )
+    return FlowGraph(blocks={0: block}, entry_serial=0, func_ea=0x401000)
+
+
+def _round_inputs(value: int = 1, **changes: object) -> UnflattenRoundInputs:
+    """Build equal, but not identical, inputs on each call."""
+    fields: dict[str, object] = {
+        "func_ea": 0x401000,
+        "maturity": _MAT,
+        "excluded_identities": frozenset(),
+        "graph_digest": portable_graph_fingerprint(_round_graph(value)),
+        "fact_view": None,
+        "recovery_evidence": (),
+    }
+    fields.update(changes)
+    return UnflattenRoundInputs(**fields)
+
+
+def test_unchanged_round_is_found_again_by_equal_inputs():
+    memo = UnchangedRoundMemo()
+    assert memo.find(_round_inputs()) is None
+
+    memo.record(_round_inputs(), _noop)
+
+    assert memo.find(_round_inputs()) is _noop
+
+
+def _noop() -> None:
+    return None
+
+
+def test_round_runs_again_when_any_input_changed():
+    memo = UnchangedRoundMemo()
+    memo.record(_round_inputs(), _noop)
+
+    # Same topology, different instruction operand.
+    assert flowgraph_content_fingerprint(
+        _round_graph(1)
+    ) == flowgraph_content_fingerprint(_round_graph(2))
+    assert memo.find(_round_inputs(value=2)) is None
+    assert memo.find(_round_inputs(maturity=_MAT2)) is None
+    assert memo.find(_round_inputs(excluded_identities=frozenset({_OUTER}))) is None
+    assert memo.find(_round_inputs(fact_view="new facts")) is None
+    assert memo.find(_round_inputs(recovery_evidence=(1, ()))) is None
+
+
+def test_skipped_rejection_still_makes_way_for_the_alternate():
+    ledger = DispatcherProgressLedger(stall_threshold=2)
+    memo = UnchangedRoundMemo()
+
+    def reject() -> None:
+        ledger.record_rejected_plan(0x401000, _MAT, _OUTER, "plan", "failure")
+
+    reject()
+    memo.record(_round_inputs(), reject)
+    memo.find(_round_inputs())()
+
+    assert ledger.take_rejected_plan_deferrals(0x401000, _MAT) == frozenset({_OUTER})
+
+
+def test_unchanged_round_memo_is_bounded_and_resets_per_function():
+    memo = UnchangedRoundMemo()
+    for value in range(memo.MAX_ROUNDS + 1):
+        memo.record(_round_inputs(value), _noop)
+    memo.record(_round_inputs(func_ea=0x402000), _noop)
+
+    assert memo.find(_round_inputs(0)) is None
+    assert memo.find(_round_inputs(1)) is _noop
+
+    memo.reset_function(0x401000)
+    assert memo.find(_round_inputs(1)) is None
+    assert memo.find(_round_inputs(func_ea=0x402000)) is _noop
+
+    memo.reset_all()
+    assert memo.find(_round_inputs(func_ea=0x402000)) is None

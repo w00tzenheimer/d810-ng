@@ -56,7 +56,10 @@ from d810.analyses.control_flow.dispatcher_resolution import (
 )
 from d810.analyses.control_flow.dispatcher_recovery import DispatcherRecovery
 from d810.capabilities.dispatcher import RouterKind
-from d810.passes.unflatten.dispatcher_progress import DispatcherProgressLedger
+from d810.passes.unflatten.dispatcher_progress import (
+    DispatcherProgressLedger,
+    UnchangedRoundMemo,
+)
 from d810.hexrays.ir.mba_identity_index import MbaBlockIdentityIndex
 from d810.hexrays.mutation.semantic_fragment_backend import (
     SemanticFragmentBackendRejected,
@@ -1704,6 +1707,7 @@ def _fresh_rule() -> StateMachineCffUnflattener:
     rule._unflat_round_count = {}
     rule._unflat_done_eas = set()
     rule._dispatcher_progress = DispatcherProgressLedger()
+    rule._unchanged_rounds = UnchangedRoundMemo()
     return rule
 
 

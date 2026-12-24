@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import hashlib
 
 from d810.analyses.control_flow.dispatcher_resolution import (
     DispatcherCandidateIdentity,
 )
+from d810.core.typing import Callable
 from d810.ir.maturity import IRMaturity
 
 
@@ -347,4 +349,65 @@ class DispatcherProgressLedger:
         self._cross_graph_clean_noop_exhausted.clear()
 
 
-__all__ = ["DispatcherProgressLedger", "flowgraph_content_fingerprint"]
+@dataclass(frozen=True, slots=True)
+class UnflattenRoundInputs:
+    """Everything one unflattening round reads, as plain data.
+
+    Unlike :func:`flowgraph_content_fingerprint`, ``graph_digest`` covers every
+    instruction and operand. Only then does a round have to give the same
+    result again. Keep the digest, not the graph: graph operands can own live
+    IDA objects, which must not outlive their function.
+    """
+
+    func_ea: int
+    maturity: IRMaturity
+    excluded_identities: frozenset[DispatcherCandidateIdentity]
+    graph_digest: str
+    fact_view: object
+    recovery_evidence: tuple[object, ...]
+
+
+class UnchangedRoundMemo:
+    """Remember rounds that changed nothing, so that they are not repeated.
+
+    Each entry keeps the ledger update of its round. The caller repeats that
+    update when it skips a round; otherwise a rejected candidate would never
+    make way for its alternate.
+    """
+
+    #: A rejected plan alternates with its fallback, so a few entries are enough.
+    MAX_ROUNDS = 4
+
+    def __init__(self) -> None:
+        self._rounds: dict[
+            int, deque[tuple[UnflattenRoundInputs, Callable[[], None]]]
+        ] = {}
+
+    def find(self, inputs: UnflattenRoundInputs) -> Callable[[], None] | None:
+        """Return the ledger update of an earlier round with equal inputs."""
+
+        for known, repeat_outcome in self._rounds.get(int(inputs.func_ea), ()):
+            if known == inputs:
+                return repeat_outcome
+        return None
+
+    def record(
+        self, inputs: UnflattenRoundInputs, repeat_outcome: Callable[[], None]
+    ) -> None:
+        self._rounds.setdefault(
+            int(inputs.func_ea), deque(maxlen=self.MAX_ROUNDS)
+        ).append((inputs, repeat_outcome))
+
+    def reset_function(self, func_ea: int) -> None:
+        self._rounds.pop(int(func_ea), None)
+
+    def reset_all(self) -> None:
+        self._rounds.clear()
+
+
+__all__ = [
+    "DispatcherProgressLedger",
+    "UnchangedRoundMemo",
+    "UnflattenRoundInputs",
+    "flowgraph_content_fingerprint",
+]
