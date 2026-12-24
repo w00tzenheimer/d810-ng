@@ -118,7 +118,9 @@ class TestFunctionExecutionIdentityContext:
                 manager.instruction_optimizer, "optimize", observe_callback
             )
             try:
-                assert manager.instruction_optimizer.func(block, instruction) is False
+                # Zero changes. The nested visitor must not observe this
+                # top-level instruction a second time.
+                assert manager.instruction_optimizer.func(block, instruction) == 0
                 assert len(observed) == 1
                 payload = observed[0]
                 identity = payload["function_identity"]
