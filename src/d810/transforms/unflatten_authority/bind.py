@@ -6005,12 +6005,13 @@ def _select_lineage_fact_group(
             proof.source_owner_identity,
             *(destination.target_identity for destination in proof.destinations),
         }
+        source_inventory_serial_by_ref = source_inventory.serial_by_ref
         nearby = tuple(
             (
                 entry.descriptor.step_index,
                 entry.descriptor.step_kind.value,
-                tuple(source_inventory.serial_by_ref.get(ref) for ref in entry.descriptor.route_refs),
-                tuple(source_inventory.serial_by_ref.get(ref) for ref in entry.descriptor.owner_refs),
+                tuple(source_inventory_serial_by_ref.get(ref) for ref in entry.descriptor.route_refs),
+                tuple(source_inventory_serial_by_ref.get(ref) for ref in entry.descriptor.owner_refs),
             )
             for entry in entries
             if any(
@@ -11404,7 +11405,8 @@ def _classify_corridor_coverage_forecast(
             or exclusion.root.anchor_ea != forecast.dispatcher_anchor_ea
         ):
             raise ValueError("corridor semantic exclusion topology differs from forecast path")
-        suffix_serials = tuple(source_inventory.serial_by_ref[node.block_ref] for node in exact_suffix)
+        source_inventory_serial_by_ref = source_inventory.serial_by_ref
+        suffix_serials = tuple(source_inventory_serial_by_ref[node.block_ref] for node in exact_suffix)
         if any(edge not in source_edges for edge in zip(suffix_serials, suffix_serials[1:])):
             raise ValueError("corridor semantic exclusion suffix is absent from source topology")
         source_identity = exact_native_identity(exclusion.source)

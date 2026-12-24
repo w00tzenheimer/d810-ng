@@ -22,7 +22,9 @@ they need.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from types import MappingProxyType
 
@@ -255,10 +257,15 @@ class _SequenceProjector:
 
     def __init__(self, parent: InsnSnapshot) -> None:
         self._parent = parent
+        self._parent_attrs = _instruction_attrs(parent)
         self._next_temp = 0
         self._subinsn_temps: dict[int, Varnode] = {}
         self._subinsn_lowered: set[int] = set()
         self.instructions: list[Instruction] = []
+
+    def parent_attrs(self) -> dict[str, object]:
+        """Return a new copy of the parent's attributes."""
+        return dict(self._parent_attrs)
 
     def one(self, mop: MopSnapshot | None) -> Varnode | None:
         if mop is None:
@@ -299,7 +306,7 @@ class _SequenceProjector:
             inputs = tuple(vn for vn in (left, right) if vn is not None)
         if not inputs:
             inputs = _stack_ref_nodes(mop)
-        attrs = _instruction_attrs(self._parent)
+        attrs = self.parent_attrs()
         attrs["nested_sub_kind"] = (
             mop.sub_kind.value if mop.sub_kind is not None else None
         )
@@ -643,7 +650,7 @@ def project_instruction_sequence(insn: InsnSnapshot) -> tuple[Instruction, ...]:
         effects=_instruction_effects(insn, projector),
         control=_instruction_control(insn, projector),
         memory=_instruction_memory_access(insn, projector),
-        attrs=_instruction_attrs(insn),
+        attrs=projector.parent_attrs(),
         input_exprs=(_value_of(insn.l), _value_of(insn.r)),
         operand_expr_fragments=(
             iter_operand_exprs(insn.l) + iter_operand_exprs(insn.r)
@@ -747,6 +754,28 @@ def instruction_references_stack_identity(
     return int(stack_offset) in tuple(int(ref) for ref in refs)
 
 
+_shared_projections: ContextVar[
+    dict[int, tuple[BlockSnapshot, tuple[Instruction, ...]]] | None
+] = ContextVar("d810_shared_projections", default=None)
+
+
+@contextmanager
+def shared_block_projections() -> Iterator[None]:
+    """Project each block snapshot once while several readers share a graph.
+
+    The results are dropped when the outermost scope ends: snapshots can own
+    live IDA objects, which must not outlive their function.
+    """
+    if _shared_projections.get() is not None:
+        yield
+        return
+    token = _shared_projections.set({})
+    try:
+        yield
+    finally:
+        _shared_projections.reset(token)
+
+
 class InstructionProjection:
     """Explicit projection of a block's Hex-Rays-shaped instruction snapshots
     onto the portable canonical ``Instruction`` stream.
@@ -764,6 +793,17 @@ class InstructionProjection:
     @classmethod
     def from_block(cls, block: BlockSnapshot) -> tuple[Instruction, ...]:
         """Canonical portable instruction stream for ``block``."""
+        shared = _shared_projections.get()
+        if shared is None:
+            return cls._project(block)
+        # The entry keeps ``block`` alive, so its id cannot be reused meanwhile.
+        entry = shared.get(id(block))
+        if entry is None:
+            entry = shared[id(block)] = (block, cls._project(block))
+        return entry[1]
+
+    @staticmethod
+    def _project(block: BlockSnapshot) -> tuple[Instruction, ...]:
         return tuple(
             instruction
             for insn in block.insn_snapshots

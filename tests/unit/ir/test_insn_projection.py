@@ -11,8 +11,16 @@ from __future__ import annotations
 from dataclasses import fields
 
 from d810.ir.expressions import Add, And, Const, Move, Mul, Sub, ValueOpKind
-from d810.ir.flowgraph import InsnKind, InsnSnapshot, MopSnapshot, OperandKind
+from d810.ir import insn_projection
+from d810.ir.flowgraph import (
+    BlockSnapshot,
+    InsnKind,
+    InsnSnapshot,
+    MopSnapshot,
+    OperandKind,
+)
 from d810.ir.insn_projection import (
+    InstructionProjection,
     iter_operand_exprs,
     operand_kinds,
     operand_stack_offsets,
@@ -1199,3 +1207,66 @@ def test_attrs_omit_snapshot_kind_for_unknown_insn_kind():
     insn = InsnSnapshot(opcode=0x12, ea=0x1000, operands=(), kind=InsnKind.UNKNOWN)
     instruction = project_instruction(insn)
     assert "snapshot_kind" not in instruction.attrs
+
+
+def _nested_sum(depth: int) -> InsnSnapshot:
+    value = _stk(0)
+    for index in range(depth):
+        value = MopSnapshot(
+            kind=OperandKind.SUBINSN,
+            size=4,
+            sub_kind=InsnKind.ADD,
+            sub_l=value,
+            sub_r=_num(index),
+        )
+    return InsnSnapshot(
+        opcode=M_MOV, ea=0x1000, operands=(), kind=InsnKind.MOV, l=value, d=_reg(1)
+    )
+
+
+def test_nested_projection_reads_the_parent_attributes_once(monkeypatch):
+    calls = []
+    original = insn_projection._instruction_attrs
+    monkeypatch.setattr(
+        insn_projection,
+        "_instruction_attrs",
+        lambda insn: calls.append(insn) or original(insn),
+    )
+
+    sequence = project_instruction_sequence(_nested_sum(20))
+
+    assert len(sequence) == 21
+    assert len(calls) == 1
+    # Each instruction still owns its attributes.
+    assert len({id(instruction.attrs) for instruction in sequence}) == 21
+    assert "nested_sub_kind" not in sequence[-1].attrs
+
+
+def test_blocks_are_projected_once_only_inside_a_shared_scope(monkeypatch):
+    calls = []
+    original = insn_projection.project_instruction_sequence
+    monkeypatch.setattr(
+        insn_projection,
+        "project_instruction_sequence",
+        lambda insn: calls.append(insn) or original(insn),
+    )
+    block = BlockSnapshot(
+        serial=0,
+        block_type=1,
+        succs=(),
+        preds=(),
+        flags=0,
+        start_ea=0x1000,
+        insn_snapshots=(_nested_sum(2),),
+    )
+
+    with insn_projection.shared_block_projections():
+        first = InstructionProjection.from_block(block)
+        with insn_projection.shared_block_projections():
+            assert InstructionProjection.from_block(block) is first
+        assert InstructionProjection.from_block(block) is first
+    assert len(calls) == 1
+
+    # Nothing is kept after the scope: the snapshot may own live IDA objects.
+    assert InstructionProjection.from_block(block) == first
+    assert len(calls) == 2
