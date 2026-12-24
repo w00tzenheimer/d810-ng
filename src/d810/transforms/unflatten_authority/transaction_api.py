@@ -5167,7 +5167,7 @@ def _derive_patch_lineage_facts(
             ref_position: int,
             ref: object,
         ) -> ValueError:
-            serial = source_inventory.serial_by_ref.get(ref)
+            serial = source_inventory_serial_by_ref.get(ref)
             anchor = next(
                 (
                     block.anchor_ea

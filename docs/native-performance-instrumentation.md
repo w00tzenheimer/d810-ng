@@ -238,3 +238,20 @@ The runner writes these outputs under the worktree `.tmp` directory. Classify
 broad-slice failures as feature-caused, baseline-existing,
 environment/fixture, or unrelated; fix only feature-caused failures in this
 change.
+
+## Mistakes that made D810 slow, and what now catches them
+
+| Mistake | What catches it |
+|-|-|
+| A property that builds a new map is read inside a loop | `rules/no-rebuilt-map-read-in-loop.yml` |
+| IDA objects are compared or remembered by `id()` | `rules/no-python-id-of-ida-object.yml` |
+| The same input is processed again by every caller | `tests/system/e2e/test_decompile_work_budget.py` |
+
+Count calls instead of comparing times. On a busy machine the same code can take
+twice as long, but the number of Python calls in one decompile stays the same to
+within about 15 in several million. The budget test prints the most called
+functions, so a failure shows where the extra work is.
+
+When a new mistake of this kind turns up, compare the number of calls with the
+number of distinct inputs. If the ratio is large, compute the value once per
+callback. Never keep IDA objects, or snapshots that own them, after the callback.

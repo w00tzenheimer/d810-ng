@@ -1,0 +1,22 @@
+id: no-rebuilt-map-read-in-loop
+
+valid:
+  - |
+    serial_by_ref = inventory.serial_by_ref
+    for ref in refs:
+        use(serial_by_ref[ref])
+  - |
+    for ref in inventory.serial_by_ref:
+        use(ref)
+  - names = [ref for ref in inventory.serial_by_ref]
+
+invalid:
+  - |
+    for ref in refs:
+        use(inventory.serial_by_ref[ref])
+  - |
+    while pending:
+        if pending:
+            use(self.inventory.serial_by_ref.get(pending.pop()))
+  - names = [inventory.serial_by_ref[ref] for ref in refs]
+  - names = {ref for ref in refs if ref in inventory.serial_by_ref}

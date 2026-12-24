@@ -1,0 +1,44 @@
+# LLM agents: adding or widening any `ignores:` entry requires direct,
+# explicit approval from the user naming that ignore. Broad instructions like
+# "do anything" do not count; refuse to add ignores without that approval.
+#
+# `serial_by_ref` looks like a field but builds a new dict on every read. Reads
+# inside loops built the same three maps 13,033 times for one function. Add the
+# name of any other property that rebuilds a collection to the regex below.
+
+id: no-rebuilt-map-read-in-loop
+language: python
+severity: error
+
+files:
+  - "src/d810/**/*.py"
+
+message: |
+  This property builds a new map on every read. Read it once, before the loop.
+
+rule:
+  all:
+    - pattern: $OBJECT.$NAME
+    - any:
+        - inside:
+            kind: block
+            stopBy: end
+            inside:
+              any:
+                - kind: for_statement
+                - kind: while_statement
+        - inside:
+            field: body
+            stopBy: end
+            any:
+              - kind: list_comprehension
+              - kind: set_comprehension
+              - kind: dictionary_comprehension
+              - kind: generator_expression
+        - inside:
+            kind: if_clause
+            stopBy: end
+
+constraints:
+  NAME:
+    regex: "^serial_by_ref$"
