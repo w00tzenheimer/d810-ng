@@ -255,6 +255,7 @@ def test_call_destination_valnum_match_is_accepted_when_identity_matches(monkeyp
     assignment, _call, destination, block, use = _call_result_test_parts(valnum=13)
     use.r = 99
     monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+    monkeypatch.setattr(def_search, "_can_admit_tracker_definition", lambda *_a: True)
 
     class Tracker:
         @staticmethod
@@ -293,6 +294,7 @@ def test_value_number_match_in_another_block_is_rejected(monkeypatch):
         serial=block.serial + 1,
     )
     monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+    monkeypatch.setattr(def_search, "_can_admit_tracker_definition", lambda *_a: True)
 
     class Tracker:
         @staticmethod
@@ -814,6 +816,7 @@ def test_stack_mop_tracker_refiner_attribute_error_propagates(monkeypatch):
             return [SimpleNamespace(history=[SimpleNamespace(blk=stack_block, ins_list=(assignment,))])]
 
     monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+    monkeypatch.setattr(def_search, "_can_admit_tracker_definition", lambda *_a: True)
     monkeypatch.setattr(def_search, "_materialize_mop_for_tracking", lambda mop, *_a, **_k: mop)
     monkeypatch.setitem(def_search.sys.modules, "d810.evaluator.hexrays_microcode.tracker", SimpleNamespace(MopTracker=Tracker))
     sentinel = AttributeError("refiner sentinel")
@@ -1090,6 +1093,7 @@ def test_resolve_mop_to_ast_materializes_snapshot_before_tracker(monkeypatch):
         tracker_module,
     )
     monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+    monkeypatch.setattr(def_search, "_can_admit_tracker_definition", lambda *_a: True)
 
     snapshot = FakeSnapshot(t=ida_hexrays.mop_r, size=4, reg=0)
     result = def_search.resolve_mop_to_ast(
@@ -1126,6 +1130,7 @@ def test_resolve_mop_to_ast_forwards_explicit_cross_block_tracker_budget(monkeyp
         SimpleNamespace(MopTracker=RecordingTracker),
     )
     monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+    monkeypatch.setattr(def_search, "_can_admit_tracker_definition", lambda *_a: True)
 
     result = def_search.resolve_mop_to_ast(
         SimpleNamespace(t=ida_hexrays.mop_r, size=4, r=0),
@@ -1160,6 +1165,7 @@ def test_resolve_mop_to_ast_rejects_tracker_fallback_before_locopt(monkeypatch):
         SimpleNamespace(MopTracker=UnexpectedTracker),
     )
     monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+    monkeypatch.setattr(def_search, "_can_admit_tracker_definition", lambda *_a: True)
 
     result = def_search.resolve_mop_to_ast(
         SimpleNamespace(t=ida_hexrays.mop_r, size=4, r=0),
@@ -1195,6 +1201,7 @@ def test_resolve_mop_to_ast_forwards_native_def_search_budget(monkeypatch):
         "d810.evaluator.hexrays_microcode.tracker",
         SimpleNamespace(),
     )
+    monkeypatch.setattr(def_search, "_can_admit_tracker_definition", lambda *_a: False)
     mop = SimpleNamespace(t=ida_hexrays.mop_r, size=4, r=0)
     block = object()
     instruction = SimpleNamespace(ea=0x1000)
@@ -1969,6 +1976,7 @@ def test_resolve_mop_to_ast_fails_closed_for_unowned_stack_snapshot(monkeypatch)
         tracker_module,
     )
     monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+    monkeypatch.setattr(def_search, "_can_admit_tracker_definition", lambda *_a: True)
 
     snapshot = FakeSnapshot(t=ida_hexrays.mop_S, size=4, stkoff=0x10)
     result = def_search.resolve_mop_to_ast(
@@ -2032,7 +2040,9 @@ def _register_write(register, *, valnum=0, clobbers=()):
     )
 
 
-def _resolve_through_tracker(monkeypatch, blocks, tracked, *, use_valnum=0):
+def _resolve_through_tracker(
+    monkeypatch, blocks, tracked, *, use_valnum=0, searches=None
+):
     """Resolve register 1 at the end of the last block via a fixed history."""
 
     from d810.hexrays.expr.ast import AstLeaf
@@ -2060,11 +2070,14 @@ def _resolve_through_tracker(monkeypatch, blocks, tracked, *, use_valnum=0):
             return None
 
         def search_backward(self, *_args):
+            if searches is not None:
+                searches.append(use_block.serial)
             info = SimpleNamespace(blk=use_block, ins_list=(tracked,))
             return [SimpleNamespace(history=[info])]
 
     expected = AstLeaf("definition")
     monkeypatch.setattr(def_search, "find_def_in_block", nearest_write)
+    monkeypatch.setattr(def_search, "_may_write_operand", lambda *_a: False)
     monkeypatch.setattr(def_search, "resolve_mop_via_predecessors", lambda *_a, **_k: None)
     monkeypatch.setattr(
         def_search, "_minsn_to_ast_with_budget", lambda *_a, **_k: expected
@@ -2112,11 +2125,43 @@ def test_tracker_definition_that_alone_reaches_the_use_is_accepted(monkeypatch):
 
 
 def test_tracker_definition_with_matching_value_number_is_accepted(monkeypatch):
+    """The call only may write the register; the value number says it does not."""
+
     definition = _register_write(1, valnum=7)
-    blocks = {2: ([1], [definition]), 3: ([1], []), 4: ([2, 3], [])}
+    call = _register_write(9, clobbers=(1,))
+    blocks = {2: ([1], []), 3: ([1], []), 4: ([2, 3], [definition, call])}
 
     result, expected = _resolve_through_tracker(
         monkeypatch, blocks, definition, use_valnum=7
     )
 
     assert result is expected
+
+
+def test_tracker_is_not_started_without_an_admissible_writer(monkeypatch):
+    """Only the predecessors of a join write the register: nothing is provable."""
+
+    definition = _register_write(1, valnum=7)
+    blocks = {2: ([1], [definition]), 3: ([1], []), 4: ([2, 3], [])}
+    searches = []
+
+    result, _ = _resolve_through_tracker(
+        monkeypatch, blocks, definition, use_valnum=7, searches=searches
+    )
+
+    assert result is None
+    assert searches == []
+
+
+def test_tracker_is_started_when_the_nearest_writer_is_known(monkeypatch):
+    definition = _register_write(1)
+    searches = []
+
+    _resolve_through_tracker(
+        monkeypatch,
+        {2: ([1], [definition]), 3: ([2], [])},
+        definition,
+        searches=searches,
+    )
+
+    assert searches == [3]

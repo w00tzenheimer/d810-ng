@@ -1935,6 +1935,9 @@ class TestZ3MopProverAPI:
                     return [SimpleNamespace(history=[SimpleNamespace(ins_list=[definition])])]
 
             monkeypatch.setattr(def_search, "_USE_NATIVE_DEF_SEARCH", False)
+            monkeypatch.setattr(
+                def_search, "_can_admit_tracker_definition", lambda *_args: True
+            )
             monkeypatch.setitem(
                 def_search.sys.modules,
                 "d810.evaluator.hexrays_microcode.tracker",

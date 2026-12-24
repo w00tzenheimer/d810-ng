@@ -415,3 +415,34 @@ class TestEntryBoundarySurvivesBackedge:
             transfer=drop_marker_transfer,
         )
         assert result.in_states[0] == {"boundary": 1}
+
+
+def test_join_is_computed_after_its_forward_predecessors() -> None:
+    """A chain of diamonds costs one visit per block, not one per path."""
+
+    successors = {}
+    for index in range(20):
+        top = 3 * index
+        successors[top] = [top + 1, top + 2]
+        successors[top + 1] = successors[top + 2] = [top + 3]
+    successors[60] = []
+    predecessors = {node: [] for node in successors}
+    for node, targets in successors.items():
+        for target in targets:
+            predecessors[target].append(node)
+
+    result = run_forward_fixpoint(
+        nodes=list(successors),
+        entry_node=0,
+        entry_state=frozenset(),
+        bottom=frozenset(),
+        predecessors_of=predecessors.__getitem__,
+        successors_of=successors.__getitem__,
+        meet=lambda states: frozenset().union(*states),
+        transfer=lambda node, state: state | {node},
+        max_iterations=1000,
+    )
+
+    assert result.converged
+    assert result.iterations == len(successors)
+    assert result.in_states[60] == frozenset(range(60))

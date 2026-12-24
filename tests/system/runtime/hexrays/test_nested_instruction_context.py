@@ -320,3 +320,28 @@ class TestNativeNestedInstructionTraversal:
         assert nested_calls, capture.calls
         assert all(call[2] is owner for call in nested_calls), capture.calls
         assert not hasattr(visitor, "_contextual_anchor_ins")
+
+
+@pytest.mark.runtime
+def test_visitor_skips_only_the_instruction_that_the_callback_tried() -> None:
+    from d810.hexrays.hooks.optinsn_adapter import InstructionVisitorManager
+
+    calls: list[object] = []
+
+    class _Manager:
+        def optimize(self, _block, candidate, **_kwargs):
+            calls.append(candidate)
+            return False
+
+    # Two Python wrappers of one native instruction, and one nested instruction.
+    owner = SimpleNamespace(this=0x1000)
+    owner_again = SimpleNamespace(this=0x1000)
+    nested = SimpleNamespace(this=0x2000)
+    visitor = SimpleNamespace(
+        instruction_optimizer=_Manager(), blk=object(), _contextual_anchor_ins=owner
+    )
+    for candidate in (owner, owner_again, nested):
+        visitor.curins = candidate
+        assert not InstructionVisitorManager.visit_minsn(visitor)
+
+    assert calls == [nested]

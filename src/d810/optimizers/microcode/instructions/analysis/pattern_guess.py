@@ -10,7 +10,10 @@ from d810.hexrays.utils.hexrays_formatters import (
     maturity_to_string,
     opcode_to_string,
 )
-from d810.optimizers.microcode.handler import DEFAULT_INSTRUCTION_MATURITIES
+from d810.optimizers.microcode.handler import (
+    DEFAULT_INSTRUCTION_MATURITIES,
+    ConfigParam,
+)
 from d810.optimizers.microcode.instructions.analysis.handler import (
     InstructionAnalysisRule,
 )
@@ -21,9 +24,18 @@ optimizer_logger = getLogger("d810.optimizer")
 
 class ExampleGuessingRule(InstructionAnalysisRule):
     DESCRIPTION = "Detect pattern with variable used multiple times and with multiple different opcodes"
+    CONFIG_SCHEMA = InstructionAnalysisRule.CONFIG_SCHEMA + (
+        ConfigParam(
+            "write_pattern_log",
+            bool,
+            False,
+            "Write possible new patterns to pattern_guess.log (slow)",
+        ),
+    )
 
     def __init__(self):
         super().__init__()
+        self.write_pattern_log = False
         self.maturities = DEFAULT_INSTRUCTION_MATURITIES
         self.cur_maturity = None
         self.min_nb_var = 1
@@ -37,7 +49,7 @@ class ExampleGuessingRule(InstructionAnalysisRule):
         self.pattern_filename_path = None
 
     def log_info(self, message: str):
-        if self.pattern_filename_path is None:
+        if self.pattern_filename_path is None or not self.write_pattern_log:
             return
         with open(self.pattern_filename_path, "a") as f:
             f.write("{0}\n".format(message))
@@ -57,6 +69,7 @@ class ExampleGuessingRule(InstructionAnalysisRule):
 
     def configure(self, kwargs):
         super().configure(kwargs)
+        self.write_pattern_log = bool(self.config.get("write_pattern_log", False))
         if "min_nb_var" in kwargs.keys():
             self.min_nb_var = kwargs["min_nb_var"]
         if "max_nb_var" in kwargs.keys():
@@ -72,6 +85,9 @@ class ExampleGuessingRule(InstructionAnalysisRule):
             self.max_nb_diff_opcodes = 0xFF
 
     def analyze_instruction(self, blk, ins) -> bool:
+        # The only result of this analysis is a log for people who write rules.
+        if not self.write_pattern_log:
+            return False
         if self.cur_maturity not in self.maturities:
             return False
         formatted_ins = str(format_minsn_t(ins))

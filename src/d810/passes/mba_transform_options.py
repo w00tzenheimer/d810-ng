@@ -142,6 +142,17 @@ _STATIC_MBA_TRANSFORM_OPTION_FIELDS: Mapping[
     ),
     "example-guessing": (
         FieldEditorSpec(
+            field_id="write_pattern_log",
+            label="Write pattern log",
+            path=("write_pattern_log",),
+            control=FieldControlKind.BOOLEAN,
+            description=(
+                "Write possible new patterns to pattern_guess.log. This is slow "
+                "and does not change the decompiled output."
+            ),
+            default=False,
+        ),
+        FieldEditorSpec(
             field_id="min_nb_var",
             label="Minimum variables",
             path=("min_nb_var",),

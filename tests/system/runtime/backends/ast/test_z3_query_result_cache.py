@@ -4,7 +4,11 @@ import pytest
 import threading
 
 from d810.backends.ast import z3 as backend
-from d810.backends.ast.z3_proof_policy import Z3ProofPolicy
+from d810.backends.ast.z3_proof_policy import (
+    Z3ProofAbstentionReason,
+    Z3ProofPolicy,
+    Z3ProofStatus,
+)
 
 
 pytestmark = pytest.mark.skipif(
@@ -118,7 +122,37 @@ def test_same_assertion_text_with_different_declarations_does_not_collide() -> N
     assert _check(two_bit, policy) == backend.z3.sat
 
 
-def test_unknown_and_explicitly_ineligible_checks_are_never_reused() -> None:
+def test_unknown_query_is_tried_twice_and_then_remembered() -> None:
+    policy = Z3ProofPolicy(max_expression_nodes=50, proof_timeout_ms=25)
+    solvers = [_Solver(("hard",), backend.z3.unknown) for _ in range(4)]
+
+    assert [_check(solver, policy) for solver in solvers] == [backend.z3.unknown] * 4
+    assert [solver.checks for solver in solvers] == [1, 1, 0, 0]
+
+    backend._clear_bounded_query_result_cache()
+    after_reset = _Solver(("hard",), backend.z3.unsat)
+    assert _check(after_reset, policy) == backend.z3.unsat
+
+
+def test_remembered_unknown_keeps_the_original_reason() -> None:
+    policy = Z3ProofPolicy(max_expression_nodes=50, proof_timeout_ms=25)
+
+    def classify(reason):
+        solver = _Solver(("hard",), backend.z3.unknown)
+        solver.reason_unknown = lambda: reason
+        result = _check(solver, policy)
+        started_at = backend.time.perf_counter()
+        return backend._classify_solver_result(result, solver, policy, started_at, 1)
+
+    results = [classify(reason) for reason in ("timeout", "timeout", "never solved")]
+
+    assert {result.reason for result in results} == {
+        Z3ProofAbstentionReason.TIMEOUT
+    }
+    assert {result.status for result in results} == {Z3ProofStatus.ABSTAINED}
+
+
+def test_one_unknown_and_explicitly_ineligible_checks_are_not_reused() -> None:
     policy = Z3ProofPolicy(max_expression_nodes=50, proof_timeout_ms=25)
     unknown_first = _Solver(("hard",), backend.z3.unknown)
     unknown_second = _Solver(("hard",), backend.z3.unsat)

@@ -2870,6 +2870,17 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
         return False
 
 
+def _is_same_instruction(first: object, second: object) -> bool:
+    """Return whether two wrappers refer to the same live instruction."""
+
+    if first is second:
+        return True
+    try:
+        return int(first.this) == int(second.this)
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 class InstructionVisitorManager(ida_hexrays.minsn_visitor_t):
     def __init__(self, optimizer: InstructionOptimizerManager):
         optimizer_logger.debug("Initializing {0}...".format(self.__class__.__name__))
@@ -2879,6 +2890,10 @@ class InstructionVisitorManager(ida_hexrays.minsn_visitor_t):
     def visit_minsn(self) -> bool:
         candidate_ins = self.curins
         owner_ins = getattr(self, "_contextual_anchor_ins", None)
+        if owner_ins is not None and _is_same_instruction(candidate_ins, owner_ins):
+            # ``for_all_insns`` starts with the instruction it is called on.
+            # The callback that bound the anchor has just tried that one.
+            return False
         if owner_ins is None:
             owner_ins = getattr(self, "topins", None)
         if owner_ins is None:

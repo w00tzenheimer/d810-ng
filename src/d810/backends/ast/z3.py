@@ -217,6 +217,12 @@ def _new_query_solver(
 _BOUNDED_QUERY_RESULT_CACHE: CacheImpl[
     tuple[int, Z3ProofPolicy, str], object
 ] = CacheImpl(max_size=4096)
+# Queries without an answer, with the number of tries and the solver's reason.
+_INCONCLUSIVE_QUERIES: CacheImpl[
+    tuple[int, Z3ProofPolicy, str], tuple[int, str]
+] = CacheImpl(max_size=4096)
+# A busy machine can cause one timeout, so a query gets a second try.
+_MAX_INCONCLUSIVE_TRIES = 2
 _BOUNDED_QUERY_RESULT_CACHE_LOCK = threading.RLock()
 _BOUNDED_QUERY_RESULT_CACHE_GENERATION = 0
 
@@ -228,6 +234,7 @@ def _clear_bounded_query_result_cache() -> None:
     with _BOUNDED_QUERY_RESULT_CACHE_LOCK:
         _BOUNDED_QUERY_RESULT_CACHE_GENERATION += 1
         _BOUNDED_QUERY_RESULT_CACHE.clear(reset_stats=True)
+        _INCONCLUSIVE_QUERIES.clear(reset_stats=True)
 
 
 def bounded_query_result_cache_stats():
@@ -260,15 +267,38 @@ def _check_bounded_query(
     except BaseException:
         _BOUNDED_QUERY_SOLVERS.discard(solver)
         raise
-    if result not in (z3.sat, z3.unsat):
+    if result not in (z3.sat, z3.unsat) and _remembered_reason(result) is None:
         # An interrupted search can leave work behind that would change how far
         # the next query gets within its time limit.
         _BOUNDED_QUERY_SOLVERS.discard(solver)
     return result
 
 
+def _remembered_reason(check_result: object) -> str | None:
+    """Return the stored reason if *check_result* is unknown without a new try."""
+
+    return getattr(check_result, "remembered_reason", None)
+
+
+def _remembered_unknown(reason: str) -> z3.CheckSatResult:
+    result = z3.CheckSatResult(z3.Z3_L_UNDEF)
+    result.remembered_reason = reason
+    return result
+
+
+def _reason_unknown(solver: z3.Solver) -> str:
+    try:
+        return str(solver.reason_unknown()).lower()
+    except Exception:
+        return ""
+
+
 def _check_cached_query(solver: z3.Solver, policy: Z3ProofPolicy) -> object:
-    """Return the session's result for this exact query, solving it if new."""
+    """Return the session's result for this exact query, solving it if new.
+
+    A query that stays unknown is tried at most ``_MAX_INCONCLUSIVE_TRIES``
+    times in one session. Each try can cost the full time limit.
+    """
 
     with _BOUNDED_QUERY_RESULT_CACHE_LOCK:
         generation = _BOUNDED_QUERY_RESULT_CACHE_GENERATION
@@ -282,25 +312,34 @@ def _check_cached_query(solver: z3.Solver, policy: Z3ProofPolicy) -> object:
             if generation == _BOUNDED_QUERY_RESULT_CACHE_GENERATION
             else None
         )
+        tries, reason = _INCONCLUSIVE_QUERIES.get(key) or (0, "")
     if cached is not None:
         return cached
+    if tries >= _MAX_INCONCLUSIVE_TRIES:
+        return _remembered_unknown(reason)
     result = solver.check()
-    if result in (z3.sat, z3.unsat):
-        with _BOUNDED_QUERY_RESULT_CACHE_LOCK:
-            if generation == _BOUNDED_QUERY_RESULT_CACHE_GENERATION:
+    conclusive = result in (z3.sat, z3.unsat)
+    reason = "" if conclusive else _reason_unknown(solver)
+    with _BOUNDED_QUERY_RESULT_CACHE_LOCK:
+        if generation == _BOUNDED_QUERY_RESULT_CACHE_GENERATION:
+            if conclusive:
                 _BOUNDED_QUERY_RESULT_CACHE[key] = result
+            else:
+                _INCONCLUSIVE_QUERIES[key] = (tries + 1, reason)
     return result
 
 
 def _solver_unknown_reason(
-    solver: z3.Solver, policy: Z3ProofPolicy | None, elapsed_ms: float
+    check_result: object,
+    solver: z3.Solver,
+    policy: Z3ProofPolicy | None,
+    elapsed_ms: float,
 ) -> Z3ProofAbstentionReason:
     """Classify an explicit ``unknown`` result without treating it as false."""
 
-    try:
-        reason = str(solver.reason_unknown()).lower()
-    except Exception:
-        reason = ""
+    reason = _remembered_reason(check_result)
+    if reason is None:
+        reason = _reason_unknown(solver)
     if any(token in reason for token in ("timeout", "canceled", "cancelled")):
         return Z3ProofAbstentionReason.TIMEOUT
     if policy is not None and elapsed_ms >= policy.proof_timeout_ms:
@@ -333,6 +372,7 @@ def _classify_solver_result(
     return Z3ProofResult(
         status=Z3ProofStatus.ABSTAINED,
         reason=_solver_unknown_reason(
+            check_result,
             solver,
             policy,
             elapsed_ms,
