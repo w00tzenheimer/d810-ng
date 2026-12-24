@@ -6,7 +6,7 @@ from .transaction_facts import active_facts, captured, construct
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 import re
-from d810.core.typing import Iterable
+from d810.core.typing import Iterable, Mapping
 
 from d810.analyses.control_flow.semantic_route_evidence import (
     SemanticRouteProof,
@@ -1510,6 +1510,7 @@ def _validate_justification_graph(
     source_subject_ids: tuple[str, ...] = (),
 ) -> None:
     required_set = set(required)
+    subjects_by_ref = _subjects_by_block_ref(subjects)
     ids = {item.justification_id for item in justifications}
     evidence_ids = {item.evidence_id for item in evidence}
     if len(ids) != len(justifications):
@@ -1581,7 +1582,7 @@ def _validate_justification_graph(
                     allowed = {
                         subject.subject_id
                         for subject in _value_flow_owner_subjects(
-                            subjects, target.locator.redirect_owner_refs,
+                            subjects_by_ref, target.locator.redirect_owner_refs,
                         )
                     }
                 else:
@@ -1614,7 +1615,7 @@ def _validate_justification_graph(
                         required_owner_ids = {
                             subject.subject_id
                             for subject in _value_flow_owner_subjects(
-                                subjects, target.locator.redirect_owner_refs,
+                                subjects_by_ref, target.locator.redirect_owner_refs,
                             )
                         }
                         if (
@@ -1728,7 +1729,7 @@ def _validate_justification_graph(
                         or (
                             item.conclusion.subject.role is model.SemanticSubjectRole.NON_STATE_VALUE_FLOW
                             and payload.binding.subject in _value_flow_owner_subjects(
-                                subjects,
+                                subjects_by_ref,
                                 item.conclusion.subject.locator.redirect_owner_refs,
                             )
                         )
@@ -1918,8 +1919,19 @@ def _validate_justification_graph(
         visit(node)
 
 
-def _value_flow_owner_subjects(
+def _subjects_by_block_ref(
     subjects: Iterable[model.SemanticSubjectRef],
+) -> dict[object, tuple[model.SemanticSubjectRef, ...]]:
+    """Group subjects by block, in inventory order, for owner lookups."""
+
+    grouped: dict[object, list[model.SemanticSubjectRef]] = {}
+    for subject in subjects:
+        grouped.setdefault(subject.block_ref, []).append(subject)
+    return {ref: tuple(rows) for ref, rows in grouped.items()}
+
+
+def _value_flow_owner_subjects(
+    subjects_by_ref: Mapping[object, tuple[model.SemanticSubjectRef, ...]],
     refs: tuple[object, ...],
 ) -> tuple[model.SemanticSubjectRef, ...]:
     """Resolve each sealed redirect owner to its canonical source subject.
@@ -1957,10 +1969,9 @@ def _value_flow_owner_subjects(
         selected = ()
         for role, kind in precedence:
             selected = tuple(
-                subject for subject in subjects
+                subject for subject in subjects_by_ref.get(ref, ())
                 if subject.role is role
                 and subject.kind is kind
-                and subject.block_ref == ref
             )
             if selected:
                 break
@@ -2070,7 +2081,9 @@ def _identity_support(
         refs = tuple(locator.redirect_owner_refs)
         if not refs or len(set(refs)) != len(refs):
             return False
-        owner_subjects = _value_flow_owner_subjects(inventory, refs)
+        owner_subjects = _value_flow_owner_subjects(
+            _subjects_by_block_ref(inventory), refs,
+        )
         if len(owner_subjects) != len(refs):
             return False
         owner_bindings = tuple(
@@ -4326,6 +4339,11 @@ def build_semantic_case(
                 payload = model.GenericCfgGateEvidencePayload(gate.gate, passed, (affected,), gate.reason_code)
                 evidence_item = _evidence_factory(model.AuthorityEvidence, model.AuthorityEvidenceKind.GENERIC_CFG_GATE, subject, phase, payload)
                 evidence_rows.append(evidence_item)
+    owner_subjects_by_ref = _subjects_by_block_ref(
+        source_subjects
+        if phase is model.UnflattenAuthorityPhase.PRODUCER_FORECAST
+        else candidate_subjects
+    )
     for key in required:
         if key.dimension is not model.SafetyDimension.IDENTITY_BINDING:
             continue
@@ -4351,9 +4369,7 @@ def build_semantic_case(
             premises = tuple(
                 binding_evidence[owner.subject_id]
                 for owner in _value_flow_owner_subjects(
-                    source_subjects
-                    if phase is model.UnflattenAuthorityPhase.PRODUCER_FORECAST
-                    else candidate_subjects,
+                    owner_subjects_by_ref,
                     key.subject.locator.redirect_owner_refs,
                 )
                 if owner.subject_id in binding_evidence

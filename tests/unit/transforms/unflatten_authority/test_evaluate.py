@@ -2396,19 +2396,27 @@ def test_use_def_redirect_owners_are_exact_patch_fact_projection() -> None:
 def test_value_flow_owner_resolution_rejects_same_role_ambiguity() -> None:
     """A sealed owner cannot be discharged by an ambiguous role binding."""
 
-    from d810.transforms.unflatten_authority.evaluate import _value_flow_owner_subjects
+    from d810.transforms.unflatten_authority.evaluate import (
+        _subjects_by_block_ref,
+        _value_flow_owner_subjects,
+    )
 
     owner = _role_subject(model.SemanticSubjectRole.DISPATCHER_INFRASTRUCTURE, "0")
     with pytest.raises(
         ValueError,
         match=r"value-flow owner subject is missing or ambiguous: .*count=2",
     ):
-        _value_flow_owner_subjects((owner, owner), (owner.block_ref,))
+        _value_flow_owner_subjects(
+            _subjects_by_block_ref((owner, owner)), (owner.block_ref,),
+        )
 
 
 def test_value_flow_owner_resolution_accepts_exact_catalog_physical_root() -> None:
     """A redirect-owned physical root needs no fabricated semantic role."""
-    from d810.transforms.unflatten_authority.evaluate import _value_flow_owner_subjects
+    from d810.transforms.unflatten_authority.evaluate import (
+        _subjects_by_block_ref,
+        _value_flow_owner_subjects,
+    )
 
     owner = _role_subject(
         model.SemanticSubjectRole.SOURCE_CATALOG_BLOCK,
@@ -2416,7 +2424,7 @@ def test_value_flow_owner_resolution_accepts_exact_catalog_physical_root() -> No
     )
 
     assert _value_flow_owner_subjects(
-        (owner,), (owner.block_ref,),
+        _subjects_by_block_ref((owner,)), (owner.block_ref,),
     ) == (owner,)
 
 

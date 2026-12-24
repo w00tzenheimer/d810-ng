@@ -15,6 +15,7 @@ there is no enable/disable flag.
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Callable, Mapping as ABCMapping
 
@@ -185,6 +186,7 @@ from d810.ir.block_identity import (
     StableBlockIdentity,
 )
 from d810.ir.flowgraph import BlockKind
+from d810.ir.graph_fingerprint import portable_graph_fingerprint
 from d810.ir.maturity import IRMaturity
 from d810.ir.storage_identity import StorageIdentity, StorageIdentityKind
 from d810.hexrays.observability import (
@@ -229,6 +231,8 @@ from d810.passes.state_machine_options import STATE_MACHINE_NATIVE_PASS_IDS
 from d810.passes.pass_pipeline import PipelineConfigError
 from d810.passes.unflatten.dispatcher_progress import (
     DispatcherProgressLedger,
+    UnchangedRoundMemo,
+    UnflattenRoundInputs,
     flowgraph_content_fingerprint,
 )
 from d810.passes.unflatten.state_machine import LOWER_STATE_MACHINE_PLAN_METADATA
@@ -1231,6 +1235,10 @@ def _canonical_patch_attempt_digest(plan: object) -> str | None:
     ))
 
 
+def _no_ledger_update() -> None:
+    """Outcome of a round that leaves the progress ledger as it was."""
+
+
 def _patch_failure_code(failure: object) -> str:
     """Return a deterministic typed preflight outcome without rendering payloads."""
     verdict = getattr(failure, "unflatten_verdict", None)
@@ -1311,6 +1319,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
         #: maturity, no later maturity should reprocess it.
         self._unflat_done_eas: set[int] = set()
         self._dispatcher_progress = DispatcherProgressLedger()
+        self._unchanged_rounds = UnchangedRoundMemo()
         self._project_config: dict[str, object] = {}
         self._last_config_v2_pass_ids: tuple[str, ...] = ()
         self._pass_scheduler = None
@@ -1331,6 +1340,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
         self._unflat_round_count.clear()
         self._unflat_done_eas.clear()
         self._dispatcher_progress.reset_all()
+        self._unchanged_rounds.reset_all()
 
     def _reset_pass_manager_if_new_session(
         self,
@@ -1370,6 +1380,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
         }
         self._unflat_done_eas.discard(func_ea)
         self._dispatcher_progress.reset_function(func_ea)
+        self._unchanged_rounds.reset_function(func_ea)
 
     def _should_run_unflatten_round(
         self,
@@ -1520,8 +1531,12 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
         rejected_plan_deferral_enabled: bool = True,
         family: object | None,
         backend: object,
-    ) -> None:
-        """Record candidate-local progress without consulting invalidated analyses."""
+    ) -> Callable[[], None] | None:
+        """Record candidate-local progress without consulting invalidated analyses.
+
+        If the round changed nothing, return the ledger update that an identical
+        round would make. Return ``None`` if the round must not be skipped.
+        """
         identity = getattr(prelim, "candidate_identity", None)
         dispatcher_present = (
             prelim is not None
@@ -1540,7 +1555,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
                     maturity,
                     identity,
                 )
-                return
+                return None
             # A rejected transaction belongs to one canonical plan attempt,
             # never to the dispatcher identity or topology epoch.
             if patch_failure is not None:
@@ -1548,14 +1563,17 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
                     getattr(backend, "last_patch_plan", None)
                 )
                 failure_code = _patch_failure_code(patch_failure)
+                repeat_outcome = _no_ledger_update
                 if attempt_digest is not None and rejected_plan_deferral_enabled:
-                    self._dispatcher_progress.record_rejected_plan(
+                    repeat_outcome = functools.partial(
+                        self._dispatcher_progress.record_rejected_plan,
                         func_ea,
                         maturity,
                         identity,
                         attempt_digest,
                         failure_code,
                     )
+                repeat_outcome()
                 logger.debug(
                     "UNFLAT_CANDIDATE_REJECTED func=0x%x maturity=%s "
                     "identity=%s graph=%s attempt=%s failure_code=%s failure=%r",
@@ -1567,13 +1585,15 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
                     failure_code,
                     patch_failure,
                 )
-                return
-            self._dispatcher_progress.record_clean_noop(
+                return repeat_outcome
+            repeat_outcome = functools.partial(
+                self._dispatcher_progress.record_clean_noop,
                 func_ea,
                 maturity,
                 graph_fingerprint,
                 identity,
             )
+            repeat_outcome()
             excluded_next = identity in self._dispatcher_progress.excluded_identities(
                 func_ea, maturity, graph_fingerprint
             )
@@ -1597,13 +1617,13 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
                 ),
                 disposition="not_submitted_safe_bail",
             )
-            return
+            return repeat_outcome
 
         # A selected/recovered dispatcher without the new provenance remains
         # non-terminal.  This preserves reduced-product and materialized paths
         # until they acquire an equivalent stable candidate identity.
         if dispatcher_present or family is not None:
-            return
+            return _no_ledger_update
         # Filtered recovery finding nothing means only "all candidates for this
         # exact graph are stalled", not that the function is dispatcher-free.
         if transient_deferred_identities:
@@ -1615,7 +1635,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
                 graph_fingerprint,
                 tuple(sorted(transient_deferred_identities, key=repr)),
             )
-            return
+            return _no_ledger_update
         if excluded_identities:
             self._dispatcher_progress.record_exhausted(
                 func_ea,
@@ -1640,8 +1660,9 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
                 disposition="exhausted",
                 reason="all_candidates_excluded_for_graph",
             )
-            return
+            return None
         self._mark_ea_converged(func_ea)
+        return None
 
     def _report_recovery_gate_decision(
         self,
@@ -2247,6 +2268,28 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
                 ),
         )
         self._register_dispatcher_resolvers(mba)
+        round_inputs = (
+            self._round_inputs(
+                mba,
+                source.flow_graph,
+                maturity=portable_maturity,
+                excluded_identities=excluded_dispatcher_identities,
+                resolver_state=resolver_state,
+            )
+            if rejected_plan_deferral_enabled
+            else None
+        )
+        if round_inputs is not None:
+            repeat_outcome = self._unchanged_rounds.find(round_inputs)
+            if repeat_outcome is not None:
+                logger.debug(
+                    "UNFLAT_ROUND_REPEATED func=0x%x maturity=%s graph=%s",
+                    func_ea,
+                    maturity_to_string(int(mba.maturity)),
+                    graph_fingerprint,
+                )
+                repeat_outcome()
+                return 0
         (
             fact_view,
             prelim,
@@ -2449,7 +2492,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
         # lowering.  Its absence therefore says nothing about convergence.  Base
         # progress and candidate fallback on the pristine preliminary recovery
         # plus the backend's typed commit receipt instead.
-        self._finalize_dispatcher_round(
+        repeat_outcome = self._finalize_dispatcher_round(
             func_ea=func_ea,
             maturity=portable_maturity,
             graph_fingerprint=graph_fingerprint,
@@ -2460,13 +2503,52 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
             family=family,
             backend=backend,
         )
+        change_count = self._fragment_publication_callback_change_count(mba, backend)
+        if round_inputs is not None and repeat_outcome is not None and not change_count:
+            self._unchanged_rounds.record(round_inputs, repeat_outcome)
         # Preserve the historical zero-return cadence for legacy PatchPlan and
         # no-op rounds: approov_real_pattern depends on IDA's interleaved
         # optimize_global cadence. A committed FragmentPlan is different: SDK
         # verifier 50409 requires the callback to acknowledge its live write.
         # Report one logical change, not the operation inventory, so the receipt
         # remains the detailed authority without exaggerating callback progress.
-        return self._fragment_publication_callback_change_count(mba, backend)
+        return change_count
+
+    def _round_inputs(
+        self,
+        mba: "ida_hexrays.mba_t",
+        flow_graph: object,
+        *,
+        maturity: IRMaturity,
+        excluded_identities: frozenset,
+        resolver_state: ResolverSessionState | None,
+    ) -> UnflattenRoundInputs | None:
+        """Collect what a round depends on, or ``None`` if that is unknown."""
+        flow_context = self.flow_context
+        fact_view = None
+        if flow_context is not None:
+            try:
+                fact_view = flow_context.validated_fact_view(mba.maturity)
+            except Exception:  # noqa: BLE001 — without facts, run the round
+                return None
+        try:
+            graph_digest = portable_graph_fingerprint(flow_graph)
+        except (TypeError, ValueError):
+            return None
+        evidence: tuple[object, ...] = ()
+        if resolver_state is not None:
+            evidence = (
+                int(resolver_state.evidence_generation),
+                resolver_state.materialized_transfers,
+            )
+        return UnflattenRoundInputs(
+            func_ea=int(mba.entry_ea),
+            maturity=maturity,
+            excluded_identities=excluded_identities,
+            graph_digest=graph_digest,
+            fact_view=fact_view,
+            recovery_evidence=evidence,
+        )
 
     def _should_recover(
         self,

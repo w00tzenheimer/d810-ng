@@ -327,57 +327,30 @@ def classify_call_kind(insn: object) -> CallKind | None:
         return None
 
 
-def _stack_refs_from_mop(
-    mop: object | None,
-    *,
-    visited_mops: set[int] | None = None,
-    visited_insns: set[int] | None = None,
-) -> tuple[int, ...]:
+def _stack_refs_from_mop(mop: object | None) -> tuple[int, ...]:
+    """Return the distinct stack offsets below ``mop``, in operand order.
+
+    Operand trees are acyclic, so no visited set is needed. One keyed by
+    ``id()`` would be wrong: IDA returns temporary wrappers, and a new wrapper
+    can take the id of one that was just freed.
+    """
     if mop is None:
         return ()
-    if visited_mops is None:
-        visited_mops = set()
-    if visited_insns is None:
-        visited_insns = set()
-    mop_identity = id(mop)
-    if mop_identity in visited_mops:
-        return ()
-    visited_mops.add(mop_identity)
-
-    if getattr(mop, "t", None) == ida_hexrays.mop_S:
-        stack_ref = getattr(mop, "s", None)
-        offset = getattr(stack_ref, "off", None)
+    kind = getattr(mop, "t", None)
+    if kind == ida_hexrays.mop_S:
+        offset = getattr(getattr(mop, "s", None), "off", None)
         return () if offset is None else (int(offset),)
-    if getattr(mop, "t", None) == ida_hexrays.mop_a:
-        return _stack_refs_from_mop(
-            _address_inner_mop(mop),
-            visited_mops=visited_mops,
-            visited_insns=visited_insns,
-        )
-    if getattr(mop, "t", None) != ida_hexrays.mop_d:
+    if kind == ida_hexrays.mop_a:
+        return _stack_refs_from_mop(_address_inner_mop(mop))
+    if kind != ida_hexrays.mop_d:
         return ()
 
     inner = getattr(mop, "d", None)
     if inner is None:
         return ()
-    insn_identity = id(inner)
-    if insn_identity in visited_insns:
-        return ()
-    visited_insns.add(insn_identity)
-
     refs: list[int] = []
-    for child in (
-        getattr(inner, "l", None),
-        getattr(inner, "r", None),
-        getattr(inner, "d", None),
-    ):
-        refs.extend(
-            _stack_refs_from_mop(
-                child,
-                visited_mops=visited_mops,
-                visited_insns=visited_insns,
-            )
-        )
+    for name in ("l", "r", "d"):
+        refs.extend(_stack_refs_from_mop(getattr(inner, name, None)))
     return tuple(dict.fromkeys(refs))
 
 
