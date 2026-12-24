@@ -37,7 +37,7 @@ def _count_calls(function_ea: int) -> collections.Counter[CodeType]:
         if threading.get_ident() == this_thread:
             calls[code] += 1
 
-    monitoring = sys.monitoring
+    monitoring = sys.monitoring  # novermin: the test is skipped before 3.12
     started = monitoring.events.PY_START
     monitoring.use_tool_id(_TOOL_ID, "d810-work-budget")
     try:
