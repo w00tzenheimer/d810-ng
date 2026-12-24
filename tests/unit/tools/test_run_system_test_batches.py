@@ -522,29 +522,33 @@ def test_stream_and_capture_tees_output_live_not_after_exit(tmp_path) -> None:
 
     Regression for the ``capture_output=True`` bug: a 20-minute batch
     produced nothing until it finished, looking hung. Runs a real
-    subprocess (not a fake) that prints, sleeps, then prints again, and
-    asserts the first line's arrival timestamp precedes the second by
-    roughly the sleep duration -- proof it was teed line-by-line rather
-    than delivered in one bulk write after the process exited.
+    subprocess (not a fake):
+    the child waits for the first line to arrive before it prints the second,
+    so a parent that only delivers output at exit makes the child fail.
     """
     module = _module()
 
     script = tmp_path / "slow_child.py"
     script.write_text(
-        "import sys, time\n"
+        "import pathlib, sys, time\n"
         "print('first-line', flush=True)\n"
-        "time.sleep(0.3)\n"
+        "seen = pathlib.Path(sys.argv[1])\n"
+        "deadline = time.monotonic() + 60\n"
+        "while not seen.exists():\n"
+        "    if time.monotonic() > deadline:\n"
+        "        sys.exit('first line was not streamed')\n"
+        "    time.sleep(0.01)\n"
         "print('second-line', flush=True)\n",
         encoding="utf-8",
     )
 
+    first_line_seen = tmp_path / "first-line-seen"
+
     class _RecordingStream:
-        def __init__(self) -> None:
-            self.events: list[tuple[str, float]] = []
 
         def write(self, text: str) -> None:
-            if text.strip():
-                self.events.append((text, time.monotonic()))
+            if "first-line" in text:
+                first_line_seen.touch()
 
         def flush(self) -> None:
             pass
@@ -553,20 +557,13 @@ def test_stream_and_capture_tees_output_live_not_after_exit(tmp_path) -> None:
     err = _RecordingStream()
 
     result = module._stream_and_capture(
-        [sys.executable, str(script)],
+        [sys.executable, str(script), str(first_line_seen)],
         stdout_sink=out,
         stderr_sink=err,
     )
 
     assert result.completed.returncode == 0
     assert result.completed.stdout == "first-line\nsecond-line\n"
-
-    first_ts = next(ts for text, ts in out.events if "first-line" in text)
-    second_ts = next(ts for text, ts in out.events if "second-line" in text)
-    # A batched/capture_output-style implementation would deliver both
-    # lines together after the child exits, so this gap would collapse to
-    # ~0s. True line-by-line teeing preserves the sleep gap.
-    assert second_ts - first_ts > 0.2
 
 
 # ---------------------------------------------------------------------------

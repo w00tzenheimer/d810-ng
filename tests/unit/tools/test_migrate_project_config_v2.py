@@ -65,7 +65,7 @@ def _write_legacy(path: Path) -> Path:
 
 
 def _run_cli(
-    *arguments: str, timeout: float = 10
+    *arguments: str, timeout: float = 60
 ) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -919,7 +919,7 @@ def test_cli_rejects_fifo_input_without_blocking(tmp_path: Path) -> None:
     source = tmp_path / "project.json"
     os.mkfifo(source)
 
-    result = _run_cli(str(source), timeout=2)
+    result = _run_cli(str(source))
 
     assert result.returncode == 2
     assert "regular file" in result.stderr
@@ -949,7 +949,7 @@ def test_cli_check_reports_special_json_entries_instead_of_skipping(
     special = tmp_path / "special.json"
     os.mkfifo(special)
 
-    result = _run_cli(str(tmp_path), "--check", timeout=2)
+    result = _run_cli(str(tmp_path), "--check")
 
     assert result.returncode == 1
     assert (

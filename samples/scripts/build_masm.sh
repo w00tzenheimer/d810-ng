@@ -32,7 +32,8 @@ verify_required_exports() {
         in_exports && $1 ~ /^[0-9]+$/ && $2 ~ /^0x[0-9A-Fa-f]+$/ { print $3 }
     ' "$export_dump")"
     for symbol in "$@"; do
-        if printf '%s\n' "$export_names" | grep -Fxq -- "$symbol"; then
+        # Not a pipe: grep -q stops reading early, and pipefail reports that as a miss.
+        if grep -Fxq -- "$symbol" <<<"$export_names"; then
             echo "  ok: $symbol"
         else
             echo "error: MISSING required MASM export: $symbol" >&2

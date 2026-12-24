@@ -126,7 +126,7 @@ def test_runner_rejects_execution_off_its_owner_thread(tmp_path: Path) -> None:
 
     thread = threading.Thread(target=_run)
     thread.start()
-    thread.join(timeout=5)
+    thread.join(timeout=30)
 
     assert len(failures) == 1
     assert isinstance(failures[0], PreparationScriptThreadError)

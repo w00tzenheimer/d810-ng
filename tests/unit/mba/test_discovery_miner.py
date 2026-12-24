@@ -36,7 +36,10 @@ from d810.mba.discovery_models import (
     ProposalState,
     ReceiptStatus,
 )
-from d810.mba.discovery_store import MbaDiscoveryStore
+from d810.mba.discovery_store import (
+    DISCOVERY_HEARTBEAT_LOCK_TIMEOUT_SECONDS,
+    MbaDiscoveryStore,
+)
 from d810.mba.provider_outcome import MbaProviderOutcome, ProviderOutcomeStatus
 from d810.mba.provider_routing import MbaProviderKind
 from d810.mba.subterm_atomization import atomize_repeated_subterms
@@ -545,16 +548,19 @@ def test_heartbeat_refreshes_during_bounded_synthesis(tmp_path, monkeypatch) -> 
     store = MbaDiscoveryStore(tmp_path / "heartbeat-refresh.sqlite3")
     store.record_attempt(_attempt(term))
     calls = []
+    refreshed = threading.Event()
     original_heartbeat = store.heartbeat
 
     def heartbeat(*args, **kwargs):
         calls.append(args)
-        return original_heartbeat(*args, **kwargs)
+        receipt = original_heartbeat(*args, **kwargs)
+        refreshed.set()
+        return receipt
 
     monkeypatch.setattr(store, "heartbeat", heartbeat)
 
     def bounded_no_proposal(atomized, budget):
-        __import__("time").sleep(0.03)
+        assert refreshed.wait(30)
         return MbaSynthesisResult(
             atomized.atomized_term,
             None,
@@ -573,6 +579,21 @@ def test_heartbeat_refreshes_during_bounded_synthesis(tmp_path, monkeypatch) -> 
     store.close()
 
 
+def _heartbeat_result_event(store, monkeypatch) -> threading.Event:
+    """Return an event that is set once the store has answered a heartbeat."""
+    answered = threading.Event()
+    heartbeat = store.heartbeat
+
+    def answer(*args, **kwargs):
+        try:
+            return heartbeat(*args, **kwargs)
+        finally:
+            answered.set()
+
+    monkeypatch.setattr(store, "heartbeat", answer)
+    return answered
+
+
 def test_delayed_heartbeat_is_joined_before_mine_returns(tmp_path, monkeypatch) -> None:
     from d810.mba.discovery_miner import DiscoveryMiner
 
@@ -584,14 +605,14 @@ def test_delayed_heartbeat_is_joined_before_mine_returns(tmp_path, monkeypatch) 
 
     def delayed_heartbeat(*_args, **_kwargs):
         entered.set()
-        release.wait(timeout=2.0)
+        release.wait(timeout=30)
         return HeartbeatReceipt(ReceiptStatus.HEARTBEATED)
 
     monkeypatch.setattr(store, "heartbeat", delayed_heartbeat)
     miner = DiscoveryMiner(
         store,
         heartbeat_interval=0.001,
-        synthesizer=lambda atomized, budget: time.sleep(0.03)
+        synthesizer=lambda atomized, budget: (entered.wait(30) and None)
         or MbaSynthesisResult(
             atomized.atomized_term,
             None,
@@ -606,25 +627,28 @@ def test_delayed_heartbeat_is_joined_before_mine_returns(tmp_path, monkeypatch) 
     result = []
     worker = threading.Thread(target=lambda: result.append(miner.mine_claim(claim)))
     worker.start()
-    assert entered.wait(timeout=1.0)
+    assert entered.wait(timeout=30)
     assert worker.is_alive()
     release.set()
-    worker.join(timeout=2.0)
+    worker.join(timeout=30)
     assert not worker.is_alive()
     assert result and result[0].status == "no_proposal"
     store.close()
 
 
-def test_heartbeat_lock_stall_refuses_within_deadline_and_joins_worker(tmp_path) -> None:
+def test_heartbeat_lock_stall_refuses_within_deadline_and_joins_worker(
+    tmp_path, monkeypatch
+) -> None:
     from d810.mba.discovery_miner import DiscoveryMiner
 
     term = TypedBvTerm(None, 32, leaf_key=("register", "x"))
     store = MbaDiscoveryStore(tmp_path / "heartbeat-lock-stall.sqlite3")
     store.record_attempt(_attempt(term))
+    refused = _heartbeat_result_event(store, monkeypatch)
     miner = DiscoveryMiner(
         store,
         heartbeat_interval=0.001,
-        synthesizer=lambda atomized, budget: time.sleep(0.03)
+        synthesizer=lambda atomized, budget: (refused.wait(30) and None)
         or MbaSynthesisResult(
             atomized.atomized_term,
             None,
@@ -641,7 +665,7 @@ def test_heartbeat_lock_stall_refuses_within_deadline_and_joins_worker(tmp_path)
     try:
         worker = threading.Thread(target=lambda: result.append(miner.mine_claim(claim)))
         worker.start()
-        worker.join(timeout=2.0)
+        worker.join(timeout=30)
         assert not worker.is_alive()
         assert result and result[0].status == "refused"
         assert result[0].reason == "storage_busy"
@@ -650,17 +674,20 @@ def test_heartbeat_lock_stall_refuses_within_deadline_and_joins_worker(tmp_path)
         store.close()
 
 
-def test_external_sqlite_writer_bounds_heartbeat_and_store_close(tmp_path) -> None:
+def test_external_sqlite_writer_bounds_heartbeat_and_store_close(
+    tmp_path, monkeypatch
+) -> None:
     from d810.mba.discovery_miner import DiscoveryMiner
 
     term = TypedBvTerm(None, 32, leaf_key=("register", "x"))
     database = tmp_path / "heartbeat-sqlite-contention.sqlite3"
     store = MbaDiscoveryStore(database)
     store.record_attempt(_attempt(term))
+    refused = _heartbeat_result_event(store, monkeypatch)
     miner = DiscoveryMiner(
         store,
         heartbeat_interval=0.001,
-        synthesizer=lambda atomized, budget: time.sleep(0.03)
+        synthesizer=lambda atomized, budget: (refused.wait(30) and None)
         or MbaSynthesisResult(
             atomized.atomized_term,
             None,
@@ -676,11 +703,22 @@ def test_external_sqlite_writer_bounds_heartbeat_and_store_close(tmp_path) -> No
     writer = sqlite3.connect(database, timeout=0.0)
     writer.execute("BEGIN IMMEDIATE")
     close_thread: threading.Thread | None = None
-    started = time.monotonic()
+    busy_limits: list[int] = []
+    current_limit = store.connection_pragmas()["busy_timeout"]
+
+    def record_limit(statement: str) -> None:
+        nonlocal current_limit
+        if statement.startswith("PRAGMA busy_timeout="):
+            current_limit = int(statement.partition("=")[2])
+        elif statement == "BEGIN IMMEDIATE":
+            busy_limits.append(current_limit)
+
+    store._connection.set_trace_callback(record_limit)
     try:
         outcome = miner.mine_claim(claim)
-        elapsed = time.monotonic() - started
-        assert elapsed < 1.0
+        store._connection.set_trace_callback(None)
+        # The only wait for the writer is the heartbeat's short one.
+        assert busy_limits == [int(DISCOVERY_HEARTBEAT_LOCK_TIMEOUT_SECONDS * 1000)]
         assert outcome.status == "refused"
         assert outcome.reason == "storage_busy"
         assert writer.execute(
@@ -702,13 +740,13 @@ def test_external_sqlite_writer_bounds_heartbeat_and_store_close(tmp_path) -> No
         assert store.connection_pragmas()["busy_timeout"] == 5000
         close_thread = threading.Thread(target=store.close)
         close_thread.start()
-        close_thread.join(timeout=0.5)
+        close_thread.join(timeout=30)
         assert not close_thread.is_alive()
     finally:
         writer.rollback()
         writer.close()
         if close_thread is not None:
-            close_thread.join(timeout=2.0)
+            close_thread.join(timeout=30)
         store.close()
 
 
@@ -1768,7 +1806,7 @@ def test_post_publication_line_interruption_cannot_delete_competitor_adoption(
             adoption_finished.set()
 
     def cleanup_after_competitor_adoption(*args, **kwargs):
-        assert adoption_finished.wait(timeout=5.0)
+        assert adoption_finished.wait(timeout=30)
         assert original_cleanup is not None
         return original_cleanup(*args, **kwargs)
 
@@ -1798,7 +1836,7 @@ def test_post_publication_line_interruption_cannot_delete_competitor_adoption(
         with pytest.raises(KeyboardInterrupt) as raised:
             materialize_proposal(store, proposal_id, output)
         sys.settrace(None)
-        competitor_thread.join(timeout=5.0)
+        competitor_thread.join(timeout=30)
 
         assert raised.value is interruption
         assert trace_hit
@@ -1826,7 +1864,7 @@ def test_post_publication_line_interruption_cannot_delete_competitor_adoption(
     finally:
         sys.settrace(None)
         adoption_started.set()
-        competitor_thread.join(timeout=5.0)
+        competitor_thread.join(timeout=30)
         store.close()
 
 
@@ -1872,7 +1910,7 @@ def test_pre_cas_verification_failure_cannot_delete_competitor_adoption(
             adoption_finished.set()
 
     def cleanup_after_competitor_adoption(*args, **kwargs):
-        assert adoption_finished.wait(timeout=5.0)
+        assert adoption_finished.wait(timeout=30)
         assert original_cleanup is not None
         return original_cleanup(*args, **kwargs)
 
@@ -1888,7 +1926,7 @@ def test_pre_cas_verification_failure_cannot_delete_competitor_adoption(
     try:
         with pytest.raises(SystemExit) as raised:
             materialize_proposal(store, proposal_id, output)
-        competitor_thread.join(timeout=5.0)
+        competitor_thread.join(timeout=30)
 
         assert raised.value is interruption
         assert verify_calls == 1
@@ -1915,7 +1953,7 @@ def test_pre_cas_verification_failure_cannot_delete_competitor_adoption(
         assert materialize_proposal(store, proposal_id, output) == competitor_result
     finally:
         adoption_started.set()
-        competitor_thread.join(timeout=5.0)
+        competitor_thread.join(timeout=30)
         store.close()
 
 

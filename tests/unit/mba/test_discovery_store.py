@@ -1139,7 +1139,7 @@ def test_reopen_causal_validation_uses_one_snapshot_with_concurrent_writer(
                 reopen_sql.append(normalized)
                 if normalized == causal_group_query:
                     validation_started.set()
-                    if not release_validation.wait(5):
+                    if not release_validation.wait(30):
                         trace_errors.append(
                             AssertionError("reopen validation barrier timed out")
                         )
@@ -1161,7 +1161,7 @@ def test_reopen_causal_validation_uses_one_snapshot_with_concurrent_writer(
 
     def write() -> None:
         try:
-            assert allow_writer.wait(5)
+            assert allow_writer.wait(30)
             writer_receipts.append(writer.record_attempt(_attempt(value=2)))
         except BaseException as exc:
             writer_errors.append(exc)
@@ -1174,15 +1174,15 @@ def test_reopen_causal_validation_uses_one_snapshot_with_concurrent_writer(
     writer_begin_observed = False
     reopen_thread.start()
     try:
-        validation_observed = validation_started.wait(5)
+        validation_observed = validation_started.wait(30)
         if validation_observed:
             writer_thread.start()
             writer_thread_started = True
             if writer_schedule == "during_validation":
                 allow_writer.set()
-                writer_begin_observed = writer_begin_attempted.wait(5)
+                writer_begin_observed = writer_begin_attempted.wait(30)
             release_validation.set()
-        reopen_thread.join(5)
+        reopen_thread.join(30)
         assert not reopen_thread.is_alive()
         if reopen_errors:
             raise reopen_errors[0]
@@ -1193,7 +1193,7 @@ def test_reopen_causal_validation_uses_one_snapshot_with_concurrent_writer(
 
         if writer_schedule == "after_reopen":
             allow_writer.set()
-        writer_thread.join(5)
+        writer_thread.join(30)
         assert not writer_thread.is_alive()
         if writer_errors:
             raise writer_errors[0]
@@ -1246,9 +1246,9 @@ def test_reopen_causal_validation_uses_one_snapshot_with_concurrent_writer(
     finally:
         release_validation.set()
         allow_writer.set()
-        reopen_thread.join(5)
+        reopen_thread.join(30)
         if writer_thread_started:
-            writer_thread.join(5)
+            writer_thread.join(30)
         writer._connection.set_trace_callback(None)
         for connection in reopen_connections:
             try:
@@ -3354,7 +3354,7 @@ def test_transaction_body_baseexception_rolls_back_and_restores_connection(
         target=lambda: snapshots.append(store.proposal_snapshot(proposal_id))
     )
     worker.start()
-    worker.join(timeout=0.5)
+    worker.join(timeout=30)
     assert not worker.is_alive()
     assert snapshots and snapshots[0].proposal.state is ProposalState.PROPOSED
     store.close()

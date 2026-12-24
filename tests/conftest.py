@@ -33,6 +33,7 @@ if _mem_limit > 0:
 del _mem_limit_str, _mem_limit
 # -- End memory limit enforcement --
 
+import logging as std_logging
 import os
 import pathlib
 import sys
@@ -40,7 +41,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from d810.core import logging
+from d810.core import logging, typing
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -216,6 +217,31 @@ def env() -> EnvWrapper:
     """
     _load_dotenv_once()
     return EnvWrapper()
+
+
+@pytest.fixture
+def caplog(
+    caplog: pytest.LogCaptureFixture,
+) -> typing.Iterator[pytest.LogCaptureFixture]:
+    """Capture D810 messages whether or not an earlier test set up D810 logging.
+
+    ``configure_loggers`` stops the ``d810`` logger from passing messages to the
+    root logger, where pytest listens, and that lasts for the whole process.
+    """
+    silent = [
+        logger
+        for name, logger in list(std_logging.Logger.manager.loggerDict.items())
+        if name.partition(".")[0].lower() == "d810"
+        and isinstance(logger, std_logging.Logger)
+        and not logger.propagate
+    ]
+    for logger in silent:
+        logger.addHandler(caplog.handler)
+    try:
+        yield caplog
+    finally:
+        for logger in silent:
+            logger.removeHandler(caplog.handler)
 
 
 def pytest_configure(config: pytest.Config) -> None:

@@ -11,7 +11,6 @@ import re
 import socket
 import sys
 import threading
-import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -97,6 +96,17 @@ class _FakeMcpServer(ThreadingHTTPServer):
         self.requests: list[dict[str, object]] = []
         self.request_document: dict[str, object] | None = None
         self.poll_count = 0
+        self.ping_answered = threading.Event()
+        self.client_done = threading.Event()
+        self.stall_ended = threading.Event()
+
+    def stall(self, step: typing.Callable[[], object] = lambda: None) -> None:
+        """Keep the client waiting until the test is done with it."""
+        for _ in range(3000):
+            step()
+            if self.client_done.wait(0.02):
+                return
+        self.stall_ended.set()
 
 
 class _FakeMcpHandler(BaseHTTPRequestHandler):
@@ -113,7 +123,8 @@ class _FakeMcpHandler(BaseHTTPRequestHandler):
         self.server.requests.append(request)
 
         if request["method"] == "tools/call" and self.server.scenario == "timeout":
-            time.sleep(0.2)
+            self.server.stall()
+            return
         if request["method"] == "tools/call" and self.server.scenario == "http-error":
             self.send_error(503, "fake unavailable")
             return
@@ -132,9 +143,7 @@ class _FakeMcpHandler(BaseHTTPRequestHandler):
         if request["method"] == "tools/call" and self.server.scenario == "slow-header":
             try:
                 self.connection.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
-                for _ in range(20):
-                    self.connection.sendall(b"x")
-                    time.sleep(0.02)
+                self.server.stall(lambda: self.connection.sendall(b"x"))
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
             return
@@ -260,10 +269,12 @@ class _FakeMcpHandler(BaseHTTPRequestHandler):
                 request["method"] == "tools/call"
                 and self.server.scenario == "slow-drip"
             ):
-                self._write_slow(200, response)
+                self._drip(200)
             else:
                 self._write(200, response)
-        except BrokenPipeError:
+                if request["method"] == "ping":
+                    self.server.ping_answered.set()
+        except (BrokenPipeError, ConnectionResetError):
             pass
 
     @staticmethod
@@ -301,15 +312,12 @@ class _FakeMcpHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _write_slow(self, status: int, body: bytes) -> None:
+    def _drip(self, status: int) -> None:
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", "1000000")
         self.end_headers()
-        for offset in range(0, len(body), 64):
-            self.wfile.write(body[offset : offset + 64])
-            self.wfile.flush()
-            time.sleep(0.02)
+        self.server.stall(lambda: self.wfile.write(b" "))
 
 
 @contextmanager
@@ -324,9 +332,10 @@ def _fake_server(scenario: str = "success") -> typing.Iterator[_FakeMcpServer]:
     try:
         yield server
     finally:
+        server.client_done.set()
         server.shutdown()
         server.server_close()
-        thread.join(timeout=1)
+        thread.join(timeout=30)
 
 
 def _endpoint(server: _FakeMcpServer) -> str:
@@ -345,7 +354,7 @@ def test_client_uses_exact_rpc_sequence_and_writes_atomic_schema_v1_audit(
             endpoint=_endpoint(server),
             worktree=tmp_path,
             audit_dir=audit_dir,
-            http_timeout=0.5,
+            http_timeout=30,
         )
 
     assert [item["method"] for item in server.requests] == [
@@ -396,7 +405,7 @@ def test_client_polls_pending_receipt_until_terminal_result(tmp_path: Path) -> N
             endpoint=_endpoint(server),
             worktree=tmp_path,
             audit_dir=tmp_path / ".tmp" / "ida-gui",
-            http_timeout=0.5,
+            http_timeout=30,
             sleep=lambda _seconds: None,
         )
 
@@ -631,7 +640,7 @@ def test_localhost_connection_uses_resolved_numeric_endpoint_but_audits_original
             endpoint=endpoint,
             worktree=tmp_path,
             audit_dir=tmp_path / ".tmp" / "ida-gui",
-            http_timeout=0.5,
+            http_timeout=30,
             resolver=resolver,
         )
 
@@ -654,12 +663,11 @@ def test_blocking_localhost_resolver_is_bounded_by_the_overall_deadline(
         calls += 1
         assert (host, type) == ("localhost", socket.SOCK_STREAM)
         try:
-            release.wait(timeout=0.35)
+            release.wait(timeout=60)
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
         finally:
             finished.set()
 
-    started = time.monotonic()
     try:
         with _fake_server() as server:
             with pytest.raises(connector.McpClientError, match="resolution timed out"):
@@ -669,15 +677,16 @@ def test_blocking_localhost_resolver_is_bounded_by_the_overall_deadline(
                     worktree=tmp_path,
                     audit_dir=tmp_path / ".tmp" / "ida-gui",
                     http_timeout=0.08,
+                    clock=lambda: 0.0,
                     resolver=resolver,
                 )
+            # The client gave up while the resolver was still blocked.
+            assert not finished.is_set()
             assert server.requests == []
     finally:
         release.set()
-    elapsed = time.monotonic() - started
 
-    assert finished.wait(timeout=0.25)
-    assert elapsed < 0.25
+    assert finished.wait(timeout=30)
     assert calls == 1
 
 
@@ -708,7 +717,6 @@ def test_endpoint_requires_canonical_url_round_trip() -> None:
         ("malformed-json", "valid JSON"),
         ("http-error", "HTTP 503"),
         ("redirect", "HTTP 302"),
-        ("timeout", "timed out"),
         ("invalid-result", "result fields"),
         ("stderr", "remote traceback"),
     ),
@@ -726,7 +734,7 @@ def test_client_rejects_transport_tool_and_structured_result_failures_without_re
                 endpoint=_endpoint(server),
                 worktree=tmp_path,
                 audit_dir=tmp_path / ".tmp" / "ida-gui",
-                http_timeout=0.03 if scenario == "timeout" else 0.5,
+                http_timeout=30,
             )
 
     expected_methods = [
@@ -748,7 +756,7 @@ def test_valid_command_failure_is_audited_and_returns_nonzero(tmp_path: Path) ->
             endpoint=_endpoint(server),
             worktree=tmp_path,
             audit_dir=tmp_path / ".tmp" / "ida-gui",
-            http_timeout=0.5,
+            http_timeout=30,
         )
 
     assert result.status == "failed"
@@ -757,53 +765,37 @@ def test_valid_command_failure_is_audited_and_returns_nonzero(tmp_path: Path) ->
     assert [item["method"] for item in server.requests].count("tools/call") == 2
 
 
-def test_slow_drip_response_cannot_extend_rpc_past_total_deadline(
-    tmp_path: Path,
+@pytest.mark.parametrize("scenario", ("timeout", "slow-drip", "slow-header"))
+def test_stalled_response_cannot_extend_the_total_deadline(
+    tmp_path: Path, scenario: str
 ) -> None:
+    """The client gives up while the server is still answering.
+
+    The clock leaves the last call almost no time, so the earlier calls cannot
+    use up the limit on a slow machine. The server stalls until the client is
+    done, so only the deadline can end the call.
+    """
     connector = _connector()
-    started = time.monotonic()
-    with _fake_server("slow-drip") as server:
+    limit = 60.0
+    with _fake_server(scenario) as server:
         with pytest.raises(connector.McpClientError, match="timed out"):
             connector.connect_named_commands(
                 _request(),
                 endpoint=_endpoint(server),
                 worktree=tmp_path,
                 audit_dir=tmp_path / ".tmp" / "ida-gui",
-                http_timeout=0.08,
+                http_timeout=limit,
+                clock=lambda: limit - 0.1 if server.ping_answered.is_set() else 0.0,
             )
-    elapsed = time.monotonic() - started
+        assert not server.stall_ended.is_set()
 
-    assert elapsed < 0.3
-    assert [item["method"] for item in server.requests] == [
-        "initialize",
-        "ping",
-        "tools/call",
-    ]
-
-
-def test_slow_incomplete_response_headers_cannot_extend_overall_deadline(
-    tmp_path: Path,
-) -> None:
-    connector = _connector()
-    started = time.monotonic()
-    with _fake_server("slow-header") as server:
-        with pytest.raises(connector.McpClientError, match="timed out"):
-            connector.connect_named_commands(
-                _request(),
-                endpoint=_endpoint(server),
-                worktree=tmp_path,
-                audit_dir=tmp_path / ".tmp" / "ida-gui",
-                http_timeout=0.08,
-            )
-    elapsed = time.monotonic() - started
-
-    assert elapsed < 0.25
-    assert [item["method"] for item in server.requests] == [
-        "initialize",
-        "ping",
-        "tools/call",
-    ]
-    assert [item["method"] for item in server.requests].count("tools/call") == 1
+    # A slow machine may give up before the last request reaches the server.
+    methods = [item["method"] for item in server.requests]
+    assert methods in (
+        ["initialize", "ping"],
+        ["initialize", "ping", "tools/call"],
+    )
+    assert not (tmp_path / ".tmp" / "ida-gui").exists()
 
 
 @pytest.mark.parametrize("scenario", ("boolean-id", "float-id"))
@@ -819,7 +811,7 @@ def test_response_id_must_be_an_exact_builtin_integer(
                 endpoint=_endpoint(server),
                 worktree=tmp_path,
                 audit_dir=tmp_path / ".tmp" / "ida-gui",
-                http_timeout=0.5,
+                http_timeout=30,
             )
 
     assert [item["method"] for item in server.requests] == ["initialize"]
@@ -848,7 +840,7 @@ def test_status_error_invariants_reject_contradictory_results(
                 endpoint=_endpoint(server),
                 worktree=tmp_path,
                 audit_dir=tmp_path / ".tmp" / "ida-gui",
-                http_timeout=0.5,
+                http_timeout=30,
             )
 
 
@@ -865,7 +857,7 @@ def test_response_json_rejects_duplicate_keys_and_non_finite_numbers(
                 endpoint=_endpoint(server),
                 worktree=tmp_path,
                 audit_dir=tmp_path / ".tmp" / "ida-gui",
-                http_timeout=0.5,
+                http_timeout=30,
             )
 
     assert [item["method"] for item in server.requests] == ["initialize"]
@@ -884,7 +876,7 @@ def test_response_json_rejects_exponent_overflow_as_non_finite(
                 endpoint=_endpoint(server),
                 worktree=tmp_path,
                 audit_dir=tmp_path / ".tmp" / "ida-gui",
-                http_timeout=0.5,
+                http_timeout=30,
             )
 
     assert [item["method"] for item in server.requests] == ["initialize"]
@@ -901,7 +893,7 @@ def test_deeply_nested_response_json_is_normalized_as_a_client_error(
                 endpoint=_endpoint(server),
                 worktree=tmp_path,
                 audit_dir=tmp_path / ".tmp" / "ida-gui",
-                http_timeout=0.5,
+                http_timeout=30,
             )
 
     assert [item["method"] for item in server.requests] == ["initialize"]

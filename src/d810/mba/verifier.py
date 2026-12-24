@@ -35,6 +35,8 @@ class VerificationOptions:
     Attributes:
         bit_width: Bit width for bitvector variables (default 32).
         timeout_ms: Solver timeout in milliseconds (0 = no timeout).
+        resource_limit: Solver work limit (0 = none). Unlike a timeout, it gives
+            the same answer on a busy machine.
         verbose: Enable verbose output from the solver.
         extra: Additional engine-specific options.
 
@@ -45,6 +47,7 @@ class VerificationOptions:
 
     bit_width: int = 32
     timeout_ms: int = 0
+    resource_limit: int = 0
     verbose: bool = False
     extra: Dict[str, Any] = field(default_factory=dict)
 

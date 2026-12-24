@@ -195,6 +195,7 @@ class Z3VerificationEngine:
         """
         bit_width = options.bit_width if options else 32
         timeout_ms = options.timeout_ms if options else 0
+        resource_limit = options.resource_limit if options else 0
 
         # Delegate to the module-level function
         return prove_equivalence(
@@ -204,6 +205,7 @@ class Z3VerificationEngine:
             constraints=constraints,
             bit_width=bit_width,
             timeout_ms=timeout_ms,
+            resource_limit=resource_limit,
         )
 
 
@@ -639,6 +641,7 @@ def prove_equivalence(
     constraints: list[Any] | None = None,
     bit_width: int = 32,
     timeout_ms: int = 0,
+    resource_limit: int = 0,
 ) -> tuple[bool, dict[str, int] | None]:
     """Prove that two SymbolicExpressions are semantically equivalent using Z3.
 
@@ -657,6 +660,7 @@ def prove_equivalence(
         bit_width: Bit width for Z3 variables (default 32).
         timeout_ms: Per-solver timeout in milliseconds. This must remain
                     solver-local; do not mutate process-global Z3 state inside IDA.
+        resource_limit: Per-solver work limit, independent of machine load.
 
     Returns:
         A tuple of (is_equivalent, counterexample):
@@ -695,6 +699,8 @@ def prove_equivalence(
             solver.set(timeout=timeout_ms)
         except Exception as e:
             logger.warning("Failed to set Z3 solver timeout: %s", e)
+    if resource_limit > 0:
+        solver.set(rlimit=resource_limit)
 
     if constraints:
         for constraint in constraints:

@@ -252,7 +252,7 @@ def test_fixed_input_all_ones_stays_literal_in_result_manifest_source_and_proof(
         verdict, counterexample = verify_transformation(
             rule.PATTERN,
             rule.REPLACEMENT,
-            options=VerificationOptions(bit_width=width, timeout_ms=5000),
+            options=VerificationOptions(bit_width=width, resource_limit=20_000_000),
         )
         assert verdict is True and counterexample is None
     assert rule.REPLACEMENT.value == 0xFFFFFFFF
@@ -289,7 +289,7 @@ rule = namespace['ExecutableRotate']()
 for width in (8, 16, 32, 64):
     compiled = compile_canonical_pattern(rule, width=width, declaration_index=0)
     assert compiled.pattern_term.operation == 'add'
-    assert verify_transformation(rule.PATTERN, rule.REPLACEMENT, options=VerificationOptions(bit_width=width, timeout_ms=5000))[0]
+    assert verify_transformation(rule.PATTERN, rule.REPLACEMENT, options=VerificationOptions(bit_width=width, resource_limit=20_000_000))[0]
 """
     env = dict(os.environ)
     env["PYTHONPATH"] = "src"
@@ -380,7 +380,7 @@ for width in (8, 16, 32, 64):
     verdict, counterexample = verify_transformation(
         pattern_expr,
         replacement_expr,
-        options=VerificationOptions(bit_width=width, timeout_ms=5000),
+        options=VerificationOptions(bit_width=width, resource_limit=20_000_000),
     )
     assert verdict is True and counterexample is None
 """
@@ -514,7 +514,7 @@ for width in (8, 16, 32, 64):
     verdict, counterexample = verify_transformation(
         pattern_expr,
         replacement_expr,
-        options=VerificationOptions(bit_width=width, timeout_ms=5000),
+        options=VerificationOptions(bit_width=width, resource_limit=20_000_000),
     )
     assert verdict is True and counterexample is None
 """

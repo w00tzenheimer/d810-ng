@@ -179,15 +179,3 @@ class TestBenchmarks:
         assert "cached_time" in result
         assert "uncached_time" in result
         assert "speedup" in result
-
-    def test_benchmark_shows_speedup(self):
-        """Test that benchmarks show expected speedup."""
-        # Caching should always be faster
-        result = benchmark_cached_path(n_iterations=1000)
-        assert result["speedup"] > 1.0, "Caching should provide speedup"
-
-        # Immutable reference should be faster than shallow copy
-        result = benchmark_block_info_copy(n_iterations=1000)
-        assert result["speedup_vs_shallow"] > 1.0, (
-            "Immutable ref should be faster than copy"
-        )

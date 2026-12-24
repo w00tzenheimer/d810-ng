@@ -854,7 +854,7 @@ def test_latest_fact_consumer_concurrent_duplicates_write_one_semantic_row() -> 
             is_first = len(persisted_rows) == 1
         if is_first:
             first_writer.wait()
-            assert release_first_writer.wait(timeout=1)
+            assert release_first_writer.wait(timeout=30)
         else:
             second_writer_entered.set()
 
@@ -875,8 +875,8 @@ def test_latest_fact_consumer_concurrent_duplicates_write_one_semantic_row() -> 
                 assert not second_writer_entered.wait(timeout=0.1)
             finally:
                 release_first_writer.set()
-            first.join(timeout=1)
-            second.join(timeout=1)
+            first.join(timeout=30)
+            second.join(timeout=30)
         assert not first.is_alive()
         assert not second.is_alive()
         assert len(persisted_rows) == 1
@@ -902,7 +902,7 @@ def test_latest_fact_consumer_uninstall_waits_for_inflight_write_and_leaves_cach
         writer_calls.append(object())
         if len(writer_calls) == 1:
             writer_started.wait()
-            assert release_writer.wait(timeout=1)
+            assert release_writer.wait(timeout=30)
 
     def handle() -> None:
         event_handlers._handle_fact_consumers_latest(event)
@@ -925,8 +925,8 @@ def test_latest_fact_consumer_uninstall_waits_for_inflight_write_and_leaves_cach
                 assert not uninstall_done.wait(timeout=0.1)
             finally:
                 release_writer.set()
-            handler.join(timeout=1)
-            uninstaller.join(timeout=1)
+            handler.join(timeout=30)
+            uninstaller.join(timeout=30)
             assert not handler.is_alive()
             assert not uninstaller.is_alive()
             assert not event_handlers._LATEST_FACT_CONSUMER_KEYS

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from d810.hexrays.ir import native_identity
 from d810.hexrays.ir.native_identity import (
     NativeIdentity,
     NativeIdentityKind,
@@ -50,14 +51,17 @@ def test_distinct_pointers_are_distinct_identities() -> None:
     assert first != second
 
 
-def test_non_native_object_never_reuses_a_recycled_python_id() -> None:
+@pytest.mark.parametrize("make", [SimpleNamespace, _WeakReferenceableFake])
+def test_non_native_object_never_reuses_a_recycled_python_id(
+    monkeypatch: pytest.MonkeyPatch, make: type
+) -> None:
     """A dead object's ``id`` may be reused; its identity must not be."""
 
+    # CPython usually reuses the address here, but not always. Make it certain.
+    monkeypatch.setattr(native_identity, "id", lambda _obj: 0x1000, raising=False)
     seen: set[NativeIdentity] = set()
-    addresses: set[int] = set()
     for _ in range(64):
-        obj = SimpleNamespace()
-        addresses.add(id(obj))
+        obj = make()
         identity = native_object_identity(obj)
         assert identity.kind is NativeIdentityKind.PROXY_INCARNATION
         assert identity.is_native is False
@@ -66,9 +70,17 @@ def test_non_native_object_never_reuses_a_recycled_python_id() -> None:
         del obj
         gc.collect()
 
-    # The loop is only meaningful if CPython actually recycled an address.
-    assert len(addresses) < 64
     assert len(seen) == 64
+
+
+def test_registry_entry_of_another_object_is_not_reused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An entry left behind at the same address belongs to the other object."""
+
+    monkeypatch.setattr(native_identity, "id", lambda _obj: 0x1000, raising=False)
+    first, second = _WeakReferenceableFake(), _WeakReferenceableFake()
+    assert native_object_identity(first) != native_object_identity(second)
 
 
 def test_identity_is_hashable_and_retains_no_reference_to_the_object() -> None:

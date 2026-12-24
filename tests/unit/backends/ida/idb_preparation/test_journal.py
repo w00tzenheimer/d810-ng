@@ -182,7 +182,7 @@ def test_concurrent_prepare_has_exactly_one_winner(tmp_path: Path) -> None:
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(timeout=5)
+        thread.join(timeout=30)
 
     assert all(not thread.is_alive() for thread in threads)
     assert sorted(outcomes) == ["conflict", "prepared"]
