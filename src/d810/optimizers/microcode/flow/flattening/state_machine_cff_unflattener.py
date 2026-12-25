@@ -186,7 +186,6 @@ from d810.ir.block_identity import (
     StableBlockIdentity,
 )
 from d810.ir.flowgraph import BlockKind
-from d810.ir.graph_fingerprint import portable_graph_fingerprint
 from d810.ir.maturity import IRMaturity
 from d810.ir.storage_identity import StorageIdentity, StorageIdentityKind
 from d810.hexrays.observability import (
@@ -233,6 +232,7 @@ from d810.passes.unflatten.dispatcher_progress import (
     DispatcherProgressLedger,
     UnchangedRoundMemo,
     UnflattenRoundInputs,
+    flowgraph_content,
     flowgraph_content_fingerprint,
 )
 from d810.passes.unflatten.state_machine import LOWER_STATE_MACHINE_PLAN_METADATA
@@ -2532,8 +2532,8 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
             except Exception:  # noqa: BLE001 — without facts, run the round
                 return None
         try:
-            graph_digest = portable_graph_fingerprint(flow_graph)
-        except (TypeError, ValueError):
+            graph_content = flowgraph_content(flow_graph)
+        except TypeError:
             return None
         evidence: tuple[object, ...] = ()
         if resolver_state is not None:
@@ -2545,7 +2545,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
             func_ea=int(mba.entry_ea),
             maturity=maturity,
             excluded_identities=excluded_identities,
-            graph_digest=graph_digest,
+            graph_content=graph_content,
             fact_view=fact_view,
             recovery_evidence=evidence,
         )

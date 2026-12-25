@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 import hashlib
+from operator import attrgetter
 
 from d810.analyses.control_flow.dispatcher_resolution import (
     DispatcherCandidateIdentity,
 )
 from d810.core.typing import Callable
+from d810.ir.flowgraph import BlockSnapshot, FlowGraph, InsnSnapshot
 from d810.ir.maturity import IRMaturity
 
 
@@ -349,20 +351,53 @@ class DispatcherProgressLedger:
         self._cross_graph_clean_noop_exhausted.clear()
 
 
+def _all_fields_except(snapshot_type: type, *excluded: str) -> attrgetter:
+    """Read every field but ``excluded``, including fields added later."""
+    return attrgetter(
+        *(item.name for item in fields(snapshot_type) if item.name not in excluded)
+    )
+
+
+_block_content = _all_fields_except(BlockSnapshot, "insn_snapshots")
+# These two hold operands that can own live IDA objects. ``l``, ``r`` and ``d``
+# describe the same operands as plain data.
+_insn_content = _all_fields_except(InsnSnapshot, "operands", "operand_slots")
+
+
+def flowgraph_content(graph: FlowGraph) -> tuple[object, ...]:
+    """Return everything in ``graph`` as plain data that compares by value.
+
+    Unlike :func:`flowgraph_content_fingerprint`, this covers every instruction
+    and operand. Unlike the graph itself, it is safe to keep: it holds no live
+    IDA objects.
+    """
+    if type(graph) is not FlowGraph:
+        raise TypeError("flowgraph_content requires a FlowGraph")
+    return (
+        graph.func_ea,
+        graph.entry_serial,
+        {
+            serial: (
+                _block_content(block),
+                tuple(map(_insn_content, block.insn_snapshots)),
+            )
+            for serial, block in graph.blocks.items()
+        },
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class UnflattenRoundInputs:
     """Everything one unflattening round reads, as plain data.
 
-    Unlike :func:`flowgraph_content_fingerprint`, ``graph_digest`` covers every
-    instruction and operand. Only then does a round have to give the same
-    result again. Keep the digest, not the graph: graph operands can own live
-    IDA objects, which must not outlive their function.
+    A round has to give the same result again only if all of this is equal.
+    ``graph_content`` comes from :func:`flowgraph_content`.
     """
 
     func_ea: int
     maturity: IRMaturity
     excluded_identities: frozenset[DispatcherCandidateIdentity]
-    graph_digest: str
+    graph_content: tuple[object, ...]
     fact_view: object
     recovery_evidence: tuple[object, ...]
 
@@ -409,5 +444,6 @@ __all__ = [
     "DispatcherProgressLedger",
     "UnchangedRoundMemo",
     "UnflattenRoundInputs",
+    "flowgraph_content",
     "flowgraph_content_fingerprint",
 ]

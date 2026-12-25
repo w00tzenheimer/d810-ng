@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import gc
+import weakref
+from dataclasses import replace
+
+import pytest
+
 from d810.analyses.control_flow.dispatcher_resolution import (
     DispatcherCandidateIdentity,
 )
@@ -12,12 +18,12 @@ from d810.ir.flowgraph import (
     MopSnapshot,
     OperandKind,
 )
-from d810.ir.graph_fingerprint import portable_graph_fingerprint
 from d810.ir.maturity import IRMaturity
 from d810.passes.unflatten.dispatcher_progress import (
     DispatcherProgressLedger,
     UnchangedRoundMemo,
     UnflattenRoundInputs,
+    flowgraph_content,
     flowgraph_content_fingerprint,
 )
 
@@ -333,7 +339,7 @@ def _round_inputs(value: int = 1, **changes: object) -> UnflattenRoundInputs:
         "func_ea": 0x401000,
         "maturity": _MAT,
         "excluded_identities": frozenset(),
-        "graph_digest": portable_graph_fingerprint(_round_graph(value)),
+        "graph_content": flowgraph_content(_round_graph(value)),
         "fact_view": None,
         "recovery_evidence": (),
     }
@@ -367,6 +373,47 @@ def test_round_runs_again_when_any_input_changed():
     assert memo.find(_round_inputs(excluded_identities=frozenset({_OUTER}))) is None
     assert memo.find(_round_inputs(fact_view="new facts")) is None
     assert memo.find(_round_inputs(recovery_evidence=(1, ()))) is None
+
+
+def _with_insn(**changes: object) -> FlowGraph:
+    graph = _round_graph(1)
+    block = graph.blocks[0]
+    insn = replace(block.insn_snapshots[0], **changes)
+    return replace(graph, blocks={0: replace(block, insn_snapshots=(insn,))})
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        _with_insn(ea=0x401004),
+        _with_insn(display_text="mov #1.4, eax.4"),
+        _with_insn(opcode_attrs={"width": 4}),
+        _with_insn(d=MopSnapshot(t=1, size=4, reg=8, kind=OperandKind.REGISTER)),
+        replace(_round_graph(1), func_ea=0x402000),
+        replace(
+            _round_graph(1), blocks={0: replace(_round_graph(1).blocks[0], flags=1)}
+        ),
+    ],
+    ids=["address", "text", "attributes", "operand", "function", "block"],
+)
+def test_graph_content_differs_when_anything_in_the_graph_differs(changed):
+    assert flowgraph_content(_round_graph(1)) == flowgraph_content(_round_graph(1))
+    assert flowgraph_content(changed) != flowgraph_content(_round_graph(1))
+
+
+def test_graph_content_does_not_keep_live_operands():
+    class LiveOperand:
+        pass
+
+    operand = LiveOperand()
+    alive = weakref.ref(operand)
+    graph = _with_insn(operands=(operand,), operand_slots=(("l", operand),))
+    content = flowgraph_content(graph)
+    del operand, graph
+    gc.collect()
+
+    assert alive() is None
+    assert content == flowgraph_content(_round_graph(1))
 
 
 def test_skipped_rejection_still_makes_way_for_the_alternate():
