@@ -12,6 +12,7 @@ import idaapi
 import idc
 import pytest
 
+from d810.core import ida_compat
 from d810.testing.runner import _resolve_test_project_index
 pytest.importorskip("d810_cobra")
 from d810_cobra.rules.cobra_solve import CobraSolveRule
@@ -35,12 +36,12 @@ class TestCobraBudgetedVmExecutePacket:
         assert actual_hash == _DLL_SHA256
         ea = idc.get_name_ea_simple("VM_ExecutePacket")
         assert ea == _START
-        func = ida_funcs.get_func(ea)
+        func = ida_compat.get_func(ida_funcs, ea)
         if func is None:
             assert ida_funcs.add_func(ea, _END)
         elif func.end_ea != _END:
             assert ida_funcs.set_func_end(ea, _END)
-        assert ida_funcs.get_func(ea).end_ea == _END
+        assert ida_compat.get_func(ida_funcs, ea).end_ea == _END
         idaapi.change_hexrays_config("MAX_FUNCSIZE = 65536")
         return ea
 

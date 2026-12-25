@@ -9,6 +9,7 @@ pytestmark = [pytest.mark.requires_ida, pytest.mark.runtime]
 ida_bytes = pytest.importorskip("ida_bytes")
 ida_funcs = pytest.importorskip("ida_funcs")
 
+from d810.core import ida_compat
 from d810.backends.ida.idb_preparation.gateway import (  # noqa: E402
     IdaPreparationByteWriter,
     IdbPreparationGateway,
@@ -50,7 +51,7 @@ class _NoDecompiler:
 
 
 def _owner(ea: int) -> int | None:
-    function = ida_funcs.get_func(ea)
+    function = ida_compat.get_func(ida_funcs, ea)
     return None if function is None else int(function.start_ea)
 
 

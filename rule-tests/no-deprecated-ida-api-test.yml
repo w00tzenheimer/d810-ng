@@ -1,0 +1,14 @@
+id: no-deprecated-ida-api
+
+valid:
+  - ida_compat.get_func(ida_funcs, ea)
+  - ida_funcs.get_func_name(ea)
+  - self.get_func(ea)
+  - ida.get_func(ea)
+
+invalid:
+  - ida_funcs.get_func(ea)
+  - idaapi.getseg(ea)
+  - idaapi_shim.get_func(ea)
+  - self._ida_funcs.get_func(ea)
+  - idautils.FuncItems(ea)

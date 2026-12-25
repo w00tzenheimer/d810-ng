@@ -50,6 +50,14 @@ d810 = ["conf/*.json", "conf/semantic_route_oracles/*.json", "runtime_semantics_
 # pytest configuration
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Only warnings that D810 cannot fix: SWIG's own types, IDA's Python files calling
+# their own deprecated functions, and the path that IDA before 9.4 needs.
+filterwarnings = [
+    "ignore:builtin type (SwigPyPacked|SwigPyObject|swigvarlink) has no __module__ attribute:DeprecationWarning",
+    "ignore:.* is deprecated, use:DeprecationWarning:idautils",
+    "ignore:.* is deprecated, use:DeprecationWarning:idc",
+    "ignore:.* is deprecated, use:DeprecationWarning:d810.core.ida_compat",
+]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]

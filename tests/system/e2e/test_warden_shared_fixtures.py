@@ -8,6 +8,7 @@ import ida_hexrays
 import idaapi
 import idc
 import pytest
+from d810.core import ida_compat
 
 
 SLICE_PROTOTYPES = {
@@ -27,7 +28,7 @@ class TestWardenSharedFixtures:
         for name in ("WardenScanModule_DecryptAndDispatchRequest", *SLICE_PROTOTYPES):
             ea = idc.get_name_ea_simple(name)
             assert ea != idaapi.BADADDR, name
-            assert idaapi.get_func(ea) is not None, (name, hex(ea))
+            assert ida_compat.get_func(idaapi, ea) is not None, (name, hex(ea))
 
     @pytest.mark.parametrize("name", SLICE_PROTOTYPES)
     @pytest.mark.parametrize("enabled", (False, True), ids=("disabled", "enabled"))

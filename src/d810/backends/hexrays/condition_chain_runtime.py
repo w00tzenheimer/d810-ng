@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from d810.core import ida_compat
+
 
 @lru_cache(maxsize=1)
 def _idaapi():
@@ -92,10 +94,9 @@ def segment_is_read_only(addr: int) -> bool:
         idaapi = _idaapi()
     except (ImportError, ModuleNotFoundError):
         return False
-    getseg = getattr(idaapi, "getseg", None)
-    if getseg is None:
+    if getattr(idaapi, "getseg", None) is None:
         return False
-    seg = getseg(addr)
+    seg = ida_compat.get_segment(idaapi, addr)
     if seg is None:
         return False
     read_perm = getattr(idaapi, "SEGPERM_READ", 1)

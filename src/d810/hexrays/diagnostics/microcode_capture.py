@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 import idaapi
 
+from d810.core import ida_compat
 from d810.core.logging import getLogger
 from d810.core.typing import Any, Dict, List, Optional
 from d810.hexrays.utils.hexrays_helpers import (
@@ -400,7 +401,7 @@ def dump_function_microcode(
         Dictionary with complete microcode information
     """
     # Get function
-    func = idaapi.get_func(func_ea)
+    func = ida_compat.get_func(idaapi, func_ea)
     if func is None:
         raise ValueError(f"No function found at 0x{func_ea:x}")
 
@@ -412,7 +413,7 @@ def dump_function_microcode(
 
     try:
         # Use gen_microcode for specific maturity levels
-        mbr = idaapi.mba_ranges_t()
+        mbr = ida_compat.microcode_ranges(idaapi)
         mbr.ranges.push_back(idaapi.range_t(func.start_ea, func.end_ea))
 
         hf = idaapi.hexrays_failure_t()

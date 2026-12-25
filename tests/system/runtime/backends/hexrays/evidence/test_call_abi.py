@@ -168,11 +168,11 @@ def test_collects_structural_evidence_without_sample_identity(monkeypatch) -> No
 
 def test_computes_call_stack_deficit_from_canonical_frame(monkeypatch) -> None:
     function = object()
-    monkeypatch.setattr(call_abi.ida_funcs, "get_func", lambda _ea: function)
+    monkeypatch.setattr(call_abi.ida_compat, "get_func", lambda _ida, _ea: function)
     monkeypatch.setattr(
-        call_abi.ida_frame,
+        call_abi.ida_compat,
         "get_spd",
-        lambda owner, _ea: -1180 if owner is function else 0,
+        lambda _ida, owner, _ea: -1180 if owner is function else 0,
     )
     block = SimpleNamespace(mba=SimpleNamespace(frsize=1164, frregs=4))
 

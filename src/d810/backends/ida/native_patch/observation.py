@@ -32,6 +32,7 @@ import ida_ua
 import ida_xref
 import idaapi
 
+from d810.core import ida_compat
 from d810.backends.ida.native_patch.encoder import (
     AbstentionReason,
     plan_direct_jump_region,
@@ -175,7 +176,7 @@ def _is_conditional_branch(insn, mnemonic: str | None) -> bool:
 
 def observe_function(function_ea: int) -> FunctionObservation | None:
     """Decode ``function_ea`` and report Mode A candidates. Reads only."""
-    func = ida_funcs.get_func(int(function_ea))
+    func = ida_compat.get_func(ida_funcs, int(function_ea))
     if func is None:
         return None
 

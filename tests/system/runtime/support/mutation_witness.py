@@ -42,6 +42,7 @@ import ida_hexrays
 import ida_idaapi
 import ida_idp
 import ida_segment
+from d810.core import ida_compat
 
 __all__ = ["MutationWitness", "WitnessReading", "image_digest"]
 
@@ -55,11 +56,7 @@ def image_digest() -> bytes:
     digest = hashlib.sha256()
     segment_ea = ida_segment.get_first_segment_ea()
     while segment_ea != ida_idaapi.BADADDR:
-        # getseg() is deprecated in 9.4 in favour of get_segment_info(), which
-        # takes a different signature and does not exist in 9.1/9.3. Section
-        # 17.4 requires those versions, so the deprecation warning is the
-        # cheaper cost than a version-conditional branch here.
-        segment = ida_segment.getseg(segment_ea)
+        segment = ida_compat.get_segment(ida_segment, segment_ea)
         if segment is None:
             break
         digest.update(int(segment.start_ea).to_bytes(8, "little"))

@@ -15,6 +15,7 @@ import ida_xref
 import idaapi
 import idautils
 
+from d810.core import ida_compat
 from d810.analyses.value_flow.global_constness import (
     GlobalConstReason,
     GlobalItemConstDecision,
@@ -324,13 +325,13 @@ def discover_dynamic_global_table_access(
 def referenced_global_items(function_ea: int) -> tuple[ReferencedGlobalItem, ...]:
     """Return canonical global data items referenced by one IDA function."""
 
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     if function is None:
         return ()
 
     references: dict[int, tuple[GlobalItemConstEvidence, set[int], set[int]]] = {}
     badaddr = int(idaapi.BADADDR)
-    for source_ea in idautils.FuncItems(int(function.start_ea)):
+    for source_ea in ida_compat.func_items(idautils, ida_funcs, int(function.start_ea)):
         referenced_ea = int(ida_xref.get_first_dref_from(int(source_ea)))
         while referenced_ea != badaddr:
             evidence = capture_hexrays_global_item_const_evidence(referenced_ea)

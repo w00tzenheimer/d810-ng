@@ -8,6 +8,7 @@ import ida_hexrays
 import ida_name
 import idaapi
 import pytest
+from d810.core import ida_compat
 
 
 class _RecordHandler(logging.Handler):
@@ -59,8 +60,9 @@ class TestFunctionInfoLogging:
             for target_logger in loggers:
                 target_logger.addHandler(handler)
             try:
-                cfunc = ida_hexrays.decompile_func(
-                    idaapi.get_func(function_ea),
+                cfunc = ida_compat.decompile_func(
+                    ida_hexrays,
+                    ida_compat.get_func(idaapi, function_ea),
                     None,
                     idaapi.DECOMP_NO_CACHE,
                 )

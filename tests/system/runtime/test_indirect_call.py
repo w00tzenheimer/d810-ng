@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from d810.core import ida_compat
 from d810.testing.cases import DeobfuscationCase
 from d810.testing.runner import run_deobfuscation_test
 from d810.optimizers.microcode.flow.jumps.indirect_call import IndirectCallResolver
@@ -131,9 +132,9 @@ class TestIndirectCallResolver:
         import idc
 
         func_ea = idc.get_name_ea_simple(function_name)
-        func = ida_funcs.get_func(func_ea)
+        func = ida_compat.get_func(ida_funcs, func_ea)
         assert func is not None, f"function {function_name!r} is missing"
-        ranges = ida_hexrays.mba_ranges_t(func)
+        ranges = ida_compat.microcode_ranges(ida_hexrays, func)
         failure = ida_hexrays.hexrays_failure_t()
         mba = ida_hexrays.gen_microcode(
             ranges,

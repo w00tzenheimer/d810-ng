@@ -28,6 +28,7 @@ import ida_hexrays
 import idaapi
 import idc
 
+from d810.core import ida_compat
 from d810.analyses.control_flow.linearized_state_dag import (
     BoundaryInlineMode,
     LabelRenderMode,
@@ -197,7 +198,7 @@ def _get_func_ea(name: str) -> int:
     if ea == idaapi.BADADDR and name.startswith("0x"):
         try:
             ea = int(name, 16)
-            if not idaapi.get_func(ea):
+            if not ida_compat.get_func(idaapi, ea):
                 ea = idaapi.BADADDR
         except ValueError:
             pass
@@ -442,8 +443,8 @@ class TestDumpFunctionPseudocode:
                             _condition_chain_maturity_name.upper(),
                             ida_hexrays.MMAT_GLBOPT1,
                         )
-                        func = idaapi.get_func(func_ea)
-                        mbr = idaapi.mba_ranges_t()
+                        func = ida_compat.get_func(idaapi, func_ea)
+                        mbr = ida_compat.microcode_ranges(idaapi)
                         mbr.ranges.push_back(idaapi.range_t(func.start_ea, func.end_ea))
                         hf = idaapi.hexrays_failure_t()
                         mba = idaapi.gen_microcode(
@@ -1089,8 +1090,8 @@ class TestDumpFunctionPseudocode:
                             print(" ".join(parts))
                     _live_mba = None
                     if dump_human:
-                        func = idaapi.get_func(func_ea)
-                        mbr = idaapi.mba_ranges_t()
+                        func = ida_compat.get_func(idaapi, func_ea)
+                        mbr = ida_compat.microcode_ranges(idaapi)
                         mbr.ranges.push_back(idaapi.range_t(func.start_ea, func.end_ea))
                         hf = idaapi.hexrays_failure_t()
                         _live_mba = idaapi.gen_microcode(
@@ -1124,8 +1125,8 @@ class TestDumpFunctionPseudocode:
                             # Re-use the live MBA from human-readable if available,
                             # otherwise generate one now.
                             if _live_mba is None:
-                                _func = idaapi.get_func(func_ea)
-                                _mbr = idaapi.mba_ranges_t()
+                                _func = ida_compat.get_func(idaapi, func_ea)
+                                _mbr = ida_compat.microcode_ranges(idaapi)
                                 _mbr.ranges.push_back(
                                     idaapi.range_t(_func.start_ea, _func.end_ea)
                                 )

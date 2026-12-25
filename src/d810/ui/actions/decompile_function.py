@@ -5,6 +5,7 @@ Decompile the current function with D810ng active (from disassembly view).
 
 from __future__ import annotations
 
+from d810.core import ida_compat
 from d810.core import typing
 
 from d810.core.logging import getLogger
@@ -37,7 +38,7 @@ class DecompileFunction(D810ActionHandler):
             return 0
 
         ea = idaapi_shim.get_screen_ea()
-        func = idaapi_shim.get_func(ea)
+        func = ida_compat.get_func(idaapi_shim, ea)
         if func is None:
             logger.warning("DecompileFunction: no function at cursor (%s)", hex(ea))
             idaapi_shim.warning("No function at cursor")
@@ -90,7 +91,7 @@ class DecompileFunction(D810ActionHandler):
 
         # Check if cursor is in a function
         ea = idaapi_shim.get_screen_ea()
-        func = idaapi_shim.get_func(ea)
+        func = ida_compat.get_func(idaapi_shim, ea)
         if func is None:
             return False
 

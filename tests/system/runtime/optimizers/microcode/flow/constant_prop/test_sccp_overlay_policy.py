@@ -12,6 +12,7 @@ import ida_hexrays
 import idaapi
 import pytest
 
+from d810.core import ida_compat
 from d810.core import CythonMode
 from d810.ir.lattice import BOTTOM, TOP, Const
 from d810.evaluator.hexrays_microcode.sccp import (
@@ -251,10 +252,10 @@ def _function_ea(name: str) -> int:
 
 
 def _gen_mba(func_ea: int):
-    func = idaapi.get_func(func_ea)
+    func = ida_compat.get_func(idaapi, func_ea)
     if func is None:
         return None
-    mbr = ida_hexrays.mba_ranges_t(func)
+    mbr = ida_compat.microcode_ranges(ida_hexrays, func)
     failure = ida_hexrays.hexrays_failure_t()
     return ida_hexrays.gen_microcode(
         mbr,

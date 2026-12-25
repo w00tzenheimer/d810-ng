@@ -5,6 +5,7 @@ The stable Stats action ID now opens the workbench focused on evidence.
 
 from __future__ import annotations
 
+from d810.core import ida_compat
 from d810.core import typing
 
 from d810.core.logging import getLogger
@@ -76,7 +77,7 @@ class DeobfuscationStats(D810ActionHandler):
         func = None
         func_name = None
         if func_ea is not None:
-            func = idaapi_shim.get_func(func_ea)
+            func = ida_compat.get_func(idaapi_shim, func_ea)
             if func is not None:
                 func_name = idaapi_shim.get_func_name(func_ea)
 

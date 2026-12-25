@@ -23,6 +23,7 @@ Ported from the copycat project's identity_call.h/.cpp.
 from __future__ import annotations
 
 import dataclasses
+from d810.core import ida_compat
 from d810.hexrays.ir.native_identity import NativeIdentity, native_object_identity
 from d810.core.typing import TYPE_CHECKING
 
@@ -474,7 +475,7 @@ class IdentityCallResolver(FlowOptimizationRule):
     @staticmethod
     def _is_self_target(func_ea: int, target_ea: int) -> bool:
         """Return True if *target_ea* is the containing function itself."""
-        func = ida_funcs.get_func(func_ea)
+        func = ida_compat.get_func(ida_funcs, func_ea)
         if func is None:
             return target_ea == func_ea
         return target_ea == func_ea or (func.start_ea <= target_ea < func.end_ea)
@@ -570,7 +571,7 @@ class IdentityCallResolver(FlowOptimizationRule):
         """Return True if *value* looks like a code/trampoline pointer."""
         if not is_valid_database_ea(value):
             return False
-        if ida_funcs.get_func(value) is not None:
+        if ida_compat.get_func(ida_funcs, value) is not None:
             return True
         is_tramp, _ = arch_utils.is_trampoline_code(value)
         return is_tramp
@@ -648,7 +649,7 @@ class IdentityCallResolver(FlowOptimizationRule):
             current = next_target
             depth -= 1
 
-        if ida_funcs.get_func(current) is not None:
+        if ida_compat.get_func(ida_funcs, current) is not None:
             return current
         is_tramp, _ = arch_utils.is_trampoline_code(current)
         if is_tramp:

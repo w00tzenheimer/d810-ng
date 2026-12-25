@@ -24,6 +24,7 @@ Detection flow
 
 from __future__ import annotations
 
+from d810.core import ida_compat
 from d810.core.typing import TYPE_CHECKING, List, Optional
 
 import ida_bytes
@@ -836,7 +837,7 @@ class IndirectBranchResolver(FlowOptimizationRule):
     @staticmethod
     def _get_function_bounds(blk: "mblock_t") -> tuple[int, int]:
         """Return (func_start, func_end) for the function containing *blk*."""
-        func = ida_funcs.get_func(blk.mba.entry_ea)
+        func = ida_compat.get_func(ida_funcs, blk.mba.entry_ea)
         if func is not None:
             return func.start_ea, func.end_ea
         return 0, 0

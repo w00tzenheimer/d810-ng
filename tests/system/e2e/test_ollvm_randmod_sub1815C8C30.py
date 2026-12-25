@@ -45,6 +45,7 @@ import idaapi
 import idapro
 import idc
 
+from d810.core import ida_compat
 from d810.testing.runner import _resolve_test_project_index
 from d810.testing.skip_controls import (
     unskip_cases_enabled,
@@ -136,7 +137,7 @@ def _get_func_ea(name: str) -> int:
     ea = idc.get_name_ea_simple(name)
     if ea == idaapi.BADADDR:
         ea = idc.get_name_ea_simple("_" + name)
-    if ea == idaapi.BADADDR and idaapi.get_func(RANDMOD_FALLBACK_EA):
+    if ea == idaapi.BADADDR and ida_compat.get_func(idaapi, RANDMOD_FALLBACK_EA):
         ea = RANDMOD_FALLBACK_EA
     return ea
 

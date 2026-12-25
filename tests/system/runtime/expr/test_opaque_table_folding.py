@@ -35,6 +35,7 @@ import ida_hexrays
 import idaapi
 import idc
 
+from d810.core import ida_compat
 from d810.evaluator.hexrays_microcode.emulator import (
     MicroCodeEnvironment,
     MicroCodeInterpreter,
@@ -77,11 +78,11 @@ def gen_microcode_at_maturity(func_ea: int, maturity: int):
 
     Returns an mba_t object or None if generation fails.
     """
-    func = idaapi.get_func(func_ea)
+    func = ida_compat.get_func(idaapi, func_ea)
     if func is None:
         return None
 
-    mbr = ida_hexrays.mba_ranges_t(func)
+    mbr = ida_compat.microcode_ranges(ida_hexrays, func)
     hf = ida_hexrays.hexrays_failure_t()
     mba = ida_hexrays.gen_microcode(mbr, hf, None, ida_hexrays.DECOMP_NO_WAIT, maturity)
     return mba
@@ -220,7 +221,7 @@ class TestEmulatorMopVWritableNoXrefs:
             size = mop.size
 
             # Check segment permissions
-            seg = idaapi.getseg(addr)
+            seg = ida_compat.get_segment(idaapi, addr)
             if seg:
                 has_write = bool(seg.perm & idaapi.SEGPERM_WRITE)
                 print(
@@ -475,7 +476,7 @@ class TestFoldReadonlyDataRuleWritableConstants:
         serial, ins, op_name, mop = mop_v_list[0]
         addr = mop.g
 
-        seg = idaapi.getseg(addr)
+        seg = ida_compat.get_segment(idaapi, addr)
         if seg:
             has_write = bool(seg.perm & idaapi.SEGPERM_WRITE)
             is_foldable = rule._is_foldable_address(addr)
@@ -513,7 +514,7 @@ class TestFoldReadonlyDataRuleWritableConstants:
         # Test g_opaque_table reads
         for serial, ins, op_name, mop in mop_v_list[:2]:
             addr = mop.g
-            seg = idaapi.getseg(addr)
+            seg = ida_compat.get_segment(idaapi, addr)
 
             if seg and (seg.perm & idaapi.SEGPERM_WRITE):
                 # This is a writable segment
@@ -558,7 +559,7 @@ class TestFoldReadonlyDataRuleWritableConstants:
         # Test g_opaque_table reads
         for serial, ins, op_name, mop in mop_v_list[:2]:
             addr = mop.g
-            seg = idaapi.getseg(addr)
+            seg = ida_compat.get_segment(idaapi, addr)
 
             if seg and (seg.perm & idaapi.SEGPERM_WRITE):
                 is_foldable = rule._is_foldable_address(addr)

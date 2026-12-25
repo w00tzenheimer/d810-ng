@@ -32,6 +32,7 @@ from tests.system.ctree_comparator import (
     count_ast_statements as ctree_count_ast_statements,
 )
 
+from d810.core import ida_compat
 from d810.analyses.control_flow.return_frontier_artifacts import (
     ReturnFrontierArtifactEdgeProof,
     ReturnFrontierArtifactPriors,
@@ -50,7 +51,7 @@ def _get_func_ea(name: str) -> int:
     if ea == idaapi.BADADDR and name.startswith("0x"):
         try:
             ea = int(name, 16)
-            if not idaapi.get_func(ea):
+            if not ida_compat.get_func(idaapi, ea):
                 ea = idaapi.BADADDR
         except ValueError:
             pass

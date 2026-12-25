@@ -69,6 +69,7 @@ ida_segment = pytest.importorskip("ida_segment")
 idaapi = pytest.importorskip("idaapi")
 idc = pytest.importorskip("idc")
 
+from d810.core import ida_compat
 from d810.backends.hexrays.native_patch_lifecycle import (  # noqa: E402
     IdaCallerDiscovery,
     IdaCfuncCacheInvalidator,
@@ -140,7 +141,7 @@ _PRIVATE_FIXTURE_SIGNATURES = {
 
 def _find_unique_executable_signature(signature: bytes) -> int:
     matches: list[int] = []
-    segment = ida_segment.get_first_seg()
+    segment = ida_compat.get_segment(ida_segment, ida_segment.get_first_segment_ea())
     while segment is not None:
         if int(segment.perm) & int(ida_segment.SEGPERM_EXEC):
             contents = bytes(
@@ -154,7 +155,9 @@ def _find_unique_executable_signature(signature: bytes) -> int:
             while offset >= 0:
                 matches.append(int(segment.start_ea) + offset)
                 offset = contents.find(signature, offset + 1)
-        segment = ida_segment.get_next_seg(int(segment.start_ea))
+        segment = ida_compat.get_segment(
+            ida_segment, ida_segment.get_next_segment_ea(int(segment.start_ea))
+        )
     assert len(matches) == 1, (
         "private fixture signature must resolve uniquely; "
         f"found {len(matches)} matches"
@@ -168,11 +171,11 @@ def _get_func_ea(name: str) -> int:
         ea = idc.get_name_ea_simple("_" + name)
     if ea == idaapi.BADADDR and name in _PRIVATE_FIXTURE_SIGNATURES:
         ea = _find_unique_executable_signature(_PRIVATE_FIXTURE_SIGNATURES[name])
-        function = ida_funcs.get_func(ea)
+        function = ida_compat.get_func(ida_funcs, ea)
         if function is None:
             assert ida_funcs.add_func(ea, ea + len(_PRIVATE_FIXTURE_SIGNATURES[name]))
             idaapi.auto_wait()
-            function = ida_funcs.get_func(ea)
+            function = ida_compat.get_func(ida_funcs, ea)
         assert function is not None and int(function.start_ea) == int(ea)
         assert idaapi.set_name(ea, name, idaapi.SN_NOCHECK)
     return ea
@@ -493,7 +496,7 @@ class TestDeadEdgeOracleDemonstration:
                 # Ground truth: emulate the ACTUAL patched native bytes.
                 unicorn = pytest.importorskip("unicorn")
                 del unicorn
-                func = ida_funcs.get_func(func_ea)
+                func = ida_compat.get_func(ida_funcs, func_ea)
                 for a1 in (0, 1, 5, 0x7FFFFFFF, 0xFFFFFFFF):
                     got = _emulate_patched_function(
                         int(func.start_ea), int(func.end_ea), a1
@@ -531,7 +534,7 @@ class TestDeadEdgeOracleDemonstration:
 
             state.stop_d810()
             baseline_off = _decompile_text(pseudocode_to_string, func_ea)
-            func = ida_funcs.get_func(func_ea)
+            func = ida_compat.get_func(ida_funcs, func_ea)
             start_ea, end_ea = int(func.start_ea), int(func.end_ea)
             bytes_before = bytes(ida_bytes.get_bytes(start_ea, end_ea - start_ea))
             state.start_d810()
@@ -587,7 +590,7 @@ class TestDeadEdgeOracleDemonstration:
                 assert opaque, abstentions
                 actions_seen.update(candidate.action for candidate in opaque)
 
-                func = ida_funcs.get_func(func_ea)
+                func = ida_compat.get_func(ida_funcs, func_ea)
                 start_ea, end_ea = int(func.start_ea), int(func.end_ea)
                 bytes_before = bytes(ida_bytes.get_bytes(start_ea, end_ea - start_ea))
                 before_emulation = _emulate_range_safely(start_ea, end_ea)
@@ -634,7 +637,7 @@ class TestDeadEdgeOracleDemonstration:
             IdaFunctionReanalyzer().reanalyze_function(func_ea)
 
             state.stop_d810()
-            func = ida_funcs.get_func(func_ea)
+            func = ida_compat.get_func(ida_funcs, func_ea)
             start_ea, end_ea = int(func.start_ea), int(func.end_ea)
             bytes_before = bytes(ida_bytes.get_bytes(start_ea, end_ea - start_ea))
 

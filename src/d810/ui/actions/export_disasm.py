@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from d810.core import ida_compat
 from d810.core import typing
 
 from d810.core.logging import getLogger
@@ -163,7 +164,7 @@ class ExportDisassembly(D810ActionHandler):
 
         # Get current function EA
         ea = idaapi_shim.get_screen_ea()
-        func = idaapi_shim.get_func(ea)
+        func = ida_compat.get_func(idaapi_shim, ea)
         if func is None:
             logger.warning("ExportDisassembly: no function at cursor")
             idaapi_shim.warning("No function at cursor")
@@ -303,5 +304,5 @@ class ExportDisassembly(D810ActionHandler):
 
         # Check if there's a function at cursor
         ea = idaapi_shim.get_screen_ea()
-        func = idaapi_shim.get_func(ea)
+        func = ida_compat.get_func(idaapi_shim, ea)
         return func is not None

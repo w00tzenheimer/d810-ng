@@ -16,6 +16,7 @@ import ida_range
 import ida_ua
 import idautils
 
+from d810.core import ida_compat
 from d810.core.typing import Callable, Collection, Mapping, Sequence
 
 from d810.analyses.control_flow.detached_handler_island import (
@@ -200,7 +201,7 @@ def _normalize_template_ida_stkoff(
     value = int(ida_stkoff)
     if value >= 0:
         return value
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     persistent_frame_size = (
         int(function.frsize) + int(function.frregs)
         if function is not None
@@ -223,7 +224,7 @@ def _native_instruction_stack_frame_offsets(
     ESP/RSP displacement is projected through IDA's native SP delta and the
     owning function frame size as an equally stable fallback.
     """
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     if function is None:
         return ()
     instruction = ida_ua.insn_t()
@@ -243,7 +244,8 @@ def _native_instruction_stack_frame_offsets(
         annotated_frame_offset: int | None = None
         if ida_bytes.is_stkvar(flags, operand_index):
             frame_offset = int(
-                ida_frame.calc_stkvar_struc_offset(
+                ida_compat.calc_stkvar_struc_offset(
+                    ida_frame,
                     function,
                     instruction,
                     operand_index,
@@ -274,7 +276,9 @@ def _native_instruction_stack_frame_offsets(
             else raw_displacement
         )
         try:
-            stack_pointer_delta = int(ida_frame.get_spd(function, native_ea))
+            stack_pointer_delta = int(
+                ida_compat.get_spd(ida_frame, function, native_ea)
+            )
         except Exception:
             if annotated_frame_offset is not None:
                 offsets.append(annotated_frame_offset)

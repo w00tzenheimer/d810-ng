@@ -9,6 +9,7 @@ import ida_segment
 import ida_xref
 import idaapi
 
+from d810.core import ida_compat
 from d810.analyses.value_flow.global_constness import (
     GlobalConstDecision,
     GlobalConstEvidence,
@@ -39,7 +40,7 @@ def _safe_segment(address: int, address_mask: int):
     if address_mask > 0:
         ea &= address_mask
     try:
-        return ida_segment.getseg(ea)
+        return ida_compat.get_segment(ida_segment, ea)
     except (TypeError, OverflowError, ValueError):
         return None
 
@@ -104,7 +105,7 @@ def _canonical_item(address: int, read_size: int) -> tuple[int, int, GlobalItemK
 
 def _segment_permissions(address: int) -> tuple[bool, bool, bool]:
     try:
-        segment = ida_segment.getseg(address)
+        segment = ida_compat.get_segment(ida_segment, address)
         if segment is None:
             return False, False, False
         permissions = int(segment.perm)
@@ -207,7 +208,7 @@ def capture_hexrays_global_item_range_const_evidence(
     item_end = int(item_end)
     readable, writable, executable = _segment_permissions(item_head)
     try:
-        segment = ida_segment.getseg(item_head)
+        segment = ida_compat.get_segment(ida_segment, item_head)
         range_is_loaded = segment is not None and item_end <= int(segment.end_ea)
     except Exception:
         range_is_loaded = False

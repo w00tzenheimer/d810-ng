@@ -6,6 +6,7 @@ Hex-Rays decompiler output.
 
 from __future__ import annotations
 
+from d810.core import ida_compat
 from d810.core import typing
 
 from d810.core.logging import getLogger
@@ -49,7 +50,9 @@ class ForceAnalyze(D810ActionHandler):
             try:
                 if hasattr(idaapi_shim, "hexrays_failure_t"):
                     hf = idaapi_shim.hexrays_failure_t()
-                    idaapi_shim.decompile_func(idaapi_shim.get_func(func_start), hf)
+                    ida_compat.decompile_func(
+                        idaapi_shim, ida_compat.get_func(idaapi_shim, func_start), hf
+                    )
                 else:
                     idaapi_shim.decompile(func_start)
             except Exception as exc:
@@ -65,7 +68,7 @@ class ForceAnalyze(D810ActionHandler):
                 current += 1
 
         ea = idaapi_shim.get_screen_ea()
-        func = idaapi_shim.get_func(ea)
+        func = ida_compat.get_func(idaapi_shim, ea)
         if func is not None:
             start_ea = func.start_ea
             end_ea = func.end_ea

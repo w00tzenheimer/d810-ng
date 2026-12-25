@@ -43,6 +43,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
+from d810.core import ida_compat
 from d810.analyses.control_flow.materialized_indirect_transfer import (
     MaterializedIndirectTransfer,
     TerminalReturnCarrierRequest,
@@ -168,7 +169,7 @@ def _target_owner_matches(func: object, target_ea: int) -> bool:
     try:
         import ida_funcs  # type: ignore[import-untyped]
 
-        owner = ida_funcs.get_func(int(target_ea))
+        owner = ida_compat.get_func(ida_funcs, int(target_ea))
         return owner is not None and int(getattr(owner, "start_ea", -1)) == int(
             getattr(func, "start_ea", -2)
         )
@@ -196,7 +197,7 @@ def _discover_next_function_start(function_ea: int) -> int | None:
     try:
         import ida_funcs  # type: ignore[import-untyped]
 
-        next_func = ida_funcs.get_next_func(int(function_ea))
+        next_func = ida_compat.get_next_func(ida_funcs, int(function_ea))
         if next_func is None:
             return None
         return int(getattr(next_func, "start_ea", 0) or 0) or None
@@ -227,7 +228,6 @@ def _find_indirect_jump_ea(start: int, end: int) -> int | None:
             break
         ea = next_ea
     return None
-
 
 
 def materialize_indirect_label_targets(
@@ -265,7 +265,7 @@ def materialize_indirect_label_targets(
             success=False,
             reason="empty_table",
         )
-    func = ida_funcs.get_func(function_ea)
+    func = ida_compat.get_func(ida_funcs, function_ea)
     if func is None:
         return IndirectLabelMaterializationResult(
             function_ea=function_ea,
@@ -353,7 +353,7 @@ def materialize_proven_indirect_label_targets(
     import ida_funcs  # type: ignore[import-untyped]
     import ida_nalt  # type: ignore[import-untyped]
 
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     ordered_jump_eas = tuple(dict.fromkeys(int(ea) for ea in dispatch_jump_eas))
     plan = (
         None
@@ -471,7 +471,7 @@ def _config_table_valid_for_function(
         import ida_bytes  # type: ignore[import-untyped]
         import ida_funcs  # type: ignore[import-untyped]
 
-        func = ida_funcs.get_func(int(function_ea))
+        func = ida_compat.get_func(ida_funcs, int(function_ea))
         if func is None:
             return False
         first = int(ida_bytes.get_qword(int(table_address)))

@@ -5,6 +5,7 @@ import ida_nalt
 import ida_typeinf
 import idaapi
 
+from d810.core import ida_compat
 from d810.core import getLogger, typing
 from d810.core.decompilation_session import DecompilationEvent
 from d810.core.observability_events import (
@@ -93,7 +94,7 @@ class HexraysDecompilationHook(ida_hexrays.Hexrays_Hooks):
         """
         entry_ea = int(getattr(mba, "entry_ea", 0) or 0)
         try:
-            function = idaapi.get_func(entry_ea)
+            function = ida_compat.get_func(idaapi, entry_ea)
             start_ea = None if function is None else getattr(function, "start_ea", None)
             if start_ea is not None:
                 owner_ea = int(start_ea)

@@ -11,6 +11,7 @@ import platform
 
 import pytest
 
+from d810.core import ida_compat
 from d810.testing.cases import DeobfuscationCase
 from d810.testing.runner import run_deobfuscation_test
 
@@ -160,6 +161,7 @@ class TestIdentityCallResolver:
         d810_state,
     ):
         """Verify resolver leaves trace comments at rewritten callsites."""
+        import ida_funcs
         import idaapi
         import idautils
         import idc
@@ -181,7 +183,7 @@ class TestIdentityCallResolver:
             assert cfunc is not None
 
             comments = []
-            for ea in idautils.FuncItems(func_ea):
+            for ea in ida_compat.func_items(idautils, ida_funcs, func_ea):
                 cmt = idaapi.get_cmt(ea, False)
                 if cmt:
                     comments.append(cmt)

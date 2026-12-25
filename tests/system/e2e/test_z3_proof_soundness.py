@@ -15,6 +15,7 @@ import idaapi
 import idc
 import pytest
 
+from d810.core import ida_compat
 from d810.backends.ast.z3 import Z3MopProver
 from d810.testing.runner import _resolve_test_project_index
 
@@ -76,7 +77,9 @@ class TestZ3ProofSoundness:
         self, maturity, ida_database, configure_hexrays
     ):
         ea = _function_ea("difference_before_overwrite")
-        ranges = ida_hexrays.mba_ranges_t(idaapi.get_func(ea))
+        ranges = ida_compat.microcode_ranges(
+            ida_hexrays, ida_compat.get_func(idaapi, ea)
+        )
         failure = ida_hexrays.hexrays_failure_t()
         mba = ida_hexrays.gen_microcode(
             ranges,

@@ -40,6 +40,7 @@ Key differences from Phase 5 (indirect branches)
 
 from __future__ import annotations
 
+from d810.core import ida_compat
 from d810.core.typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 import ida_bytes
@@ -286,13 +287,13 @@ class IndirectCallResolver(FlowOptimizationRule):
             )
             if not is_valid_database_ea(direct_target):
                 return False
-            func = ida_funcs.get_func(direct_target)
+            func = ida_compat.get_func(ida_funcs, direct_target)
             if func is None or func.start_ea != direct_target:
                 flags = ida_bytes.get_flags(direct_target)
                 if ida_bytes.is_code(flags):
                     try:
                         ida_funcs.add_func(direct_target)
-                        func = ida_funcs.get_func(direct_target)
+                        func = ida_compat.get_func(ida_funcs, direct_target)
                     except Exception:
                         func = None
             if func is None or func.start_ea != direct_target:
@@ -369,7 +370,7 @@ class IndirectCallResolver(FlowOptimizationRule):
             logger.info("target %#x outside database EA range, skipping", target_ea)
             return False
 
-        func = ida_funcs.get_func(target_ea)
+        func = ida_compat.get_func(ida_funcs, target_ea)
         is_func_start = func is not None and func.start_ea == target_ea
 
         if not is_func_start:
@@ -378,7 +379,7 @@ class IndirectCallResolver(FlowOptimizationRule):
             if ida_bytes.is_code(flags):
                 try:
                     ida_funcs.add_func(target_ea)
-                    func = ida_funcs.get_func(target_ea)
+                    func = ida_compat.get_func(ida_funcs, target_ea)
                     is_func_start = func is not None and func.start_ea == target_ea
                 except Exception:
                     pass

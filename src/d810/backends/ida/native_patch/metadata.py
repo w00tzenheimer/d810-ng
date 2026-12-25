@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 
+from d810.core import ida_compat
 from d810.core.logging import getLogger
 from d810.core.typing import Protocol, runtime_checkable
 from d810.transforms.native_patch_plan import NativeMetadataActionKind
@@ -1109,7 +1110,7 @@ class IdaMetadataActionExecutor:
     def _read_tail_state(self, ea: int) -> str:
         import ida_funcs
 
-        func = ida_funcs.get_func(ea)
+        func = ida_compat.get_func(ida_funcs, ea)
         if func is None:
             return "none"
         return f"tail:{int(func.start_ea):#x}-{int(func.end_ea):#x}"
@@ -1122,17 +1123,12 @@ class IdaMetadataActionExecutor:
         removed chunk and remove an added one from the same value.
         """
         import ida_funcs
+        import ida_range
 
-        func = ida_funcs.get_func(ea)
+        func = ida_compat.get_func(ida_funcs, ea)
         if func is None:
             return "chunks:"
-        spans: list[tuple[int, int]] = []
-        iterator = ida_funcs.func_tail_iterator_t(func)
-        ok = iterator.main()
-        while ok:
-            chunk = iterator.chunk()
-            spans.append((int(chunk.start_ea), int(chunk.end_ea)))
-            ok = iterator.next()
+        spans = ida_compat.func_chunks(ida_range, ida_funcs, func)
         return "chunks:" + ";".join(f"{s:#x}-{e:#x}" for s, e in sorted(spans))
 
     # -- state application ----------------------------------------------

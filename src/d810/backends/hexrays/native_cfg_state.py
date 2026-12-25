@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from d810.core import ida_compat
 from d810.ir.edge_state_contract import (
     EdgeStateContract,
     MachineStateLocation,
@@ -25,10 +26,10 @@ def _default_stack_delta(mba: object, ea: int) -> int | None:
         import ida_frame
         import ida_funcs
 
-        function = ida_funcs.get_func(int(getattr(mba, "entry_ea")))
+        function = ida_compat.get_func(ida_funcs, int(getattr(mba, "entry_ea")))
         if function is None:
             return None
-        return int(ida_frame.get_spd(function, int(ea)))
+        return int(ida_compat.get_spd(ida_frame, function, int(ea)))
     except (AttributeError, RuntimeError, TypeError, ValueError):
         return None
 

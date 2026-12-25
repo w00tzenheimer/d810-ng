@@ -37,6 +37,7 @@ import ida_hexrays
 import idaapi
 import idc
 
+from d810.core import ida_compat
 from d810.analyses.control_flow.dispatcher_recovery import build_dispatch_map_any_kind
 from d810.backends.hexrays.evidence.condition_chain_analysis import (
     build_condition_chain_walker_provider,
@@ -163,8 +164,8 @@ class TestConcolicGlobalCarriedNextState:
         if func_ea == idaapi.BADADDR:
             pytest.skip("Function 'approov_vm_dispatcher' not found")
 
-        func = idaapi.get_func(func_ea)
-        mbr = ida_hexrays.mba_ranges_t(func)
+        func = ida_compat.get_func(idaapi, func_ea)
+        mbr = ida_compat.microcode_ranges(ida_hexrays, func)
         hf = ida_hexrays.hexrays_failure_t()
         mba = ida_hexrays.gen_microcode(
             mbr, hf, None, ida_hexrays.DECOMP_NO_WAIT, ida_hexrays.MMAT_CALLS

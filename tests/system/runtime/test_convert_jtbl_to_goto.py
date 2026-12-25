@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import platform
+from d810.core import ida_compat
 from d810.core.typing import TYPE_CHECKING
 
 import pytest
@@ -62,11 +63,11 @@ def gen_microcode_at_maturity(func_ea: int, maturity: int):
 
     Returns an mba_t object or None if generation fails.
     """
-    func = idaapi.get_func(func_ea)
+    func = ida_compat.get_func(idaapi, func_ea)
     if func is None:
         return None
 
-    mbr = ida_hexrays.mba_ranges_t(func)
+    mbr = ida_compat.microcode_ranges(ida_hexrays, func)
     hf = ida_hexrays.hexrays_failure_t()
     mba = ida_hexrays.gen_microcode(mbr, hf, None, ida_hexrays.DECOMP_NO_WAIT, maturity)
     return mba
