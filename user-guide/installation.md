@@ -1,6 +1,6 @@
 # Installation and compatibility
 
-The 1.0.3 wheels require IDA 9.x, a Hex-Rays decompiler for the architecture you analyze,
+The 1.0.4 wheels require IDA 9.x, a Hex-Rays decompiler for the architecture you analyze,
 and IDAPython running CPython 3.11–3.13. To check the interpreter IDA
 actually uses, run this in the IDAPython console.
 
@@ -21,14 +21,14 @@ virtual environment, run `hcli ida python create-environment`, follow the
 prompts and run the doctor again. On macOS, start IDA from the configured
 shell if Finder does not inherit `IDAPYTHON_VENV_EXECUTABLE`.
 
-### Version 1.0.3
+### Version 1.0.4
 
 ```sh
-hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.3.zip
+hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.4.zip
 ```
 
 For an existing 1.0.x installation, use `hcli plugin install --upgrade`
-with the same URL. Version 1.0.3 installs Z3 automatically and bundles
+with the same URL. Version 1.0.4 installs Z3 automatically and bundles
 the configuration files missing from 1.0.0. You can skip the old manual
 copy and solver installation steps.
 
@@ -64,7 +64,7 @@ python -m d810.speedups.install
 ```
 
 The second command builds and verifies native speedups for the editable
-checkout. See the [source installation notes](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.3/README.md#install-from-source)
+checkout. See the [source installation notes](https://github.com/w00tzenheimer/d810-ng/blob/v1.0.4/README.md#install-from-source)
 for the compiler and SDK setup. Restart IDA after changing the installation.
 
 ## Check the installation in IDA

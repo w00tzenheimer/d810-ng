@@ -34,11 +34,11 @@ In this IDA 9.4 run, the instruction-only project applied
 D-810 ng targets IDA Pro 9.x with Hex-Rays and **Python 3.11 or later**.
 For IDA Home, 1.0.2 adds a [decompiler lookup fallback](https://github.com/w00tzenheimer/d810-ng/pull/42) contributed by [GeoSn0w](https://github.com/GeoSn0w). Verification on Home 9.4 ARM64 is pending.
 
-The 1.0.3 wheels cover CPython 3.11 through 3.13.
+The 1.0.4 wheels cover CPython 3.11 through 3.13.
 Run `hcli ida python doctor` to check the environment IDA uses.
 
 ```sh
-hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.3.zip
+hcli plugin install https://github.com/w00tzenheimer/d810-ng/archive/refs/tags/v1.0.4.zip
 ```
 
 Already using an earlier 1.0 release? Add `--upgrade` after `install`. Restart IDA.
@@ -97,7 +97,7 @@ Ordinary **F5** continues to use the project.
 - [User guide](user-guide/index.md) and [hosted documentation](https://w00tzenheimer.github.io/d810-ng/)
 - [Pass catalog](REFERENCE.md#features-overview), [bundled projects](REFERENCE.md#config-v2-bundled-projects) and [architecture](REFERENCE.md#architecture)
 - [Diagnostics](REFERENCE.md#diagnostics--cli-tools), [testing](REFERENCE.md#running-tests) and [adding a pass](REFERENCE.md#adding-a-config-v2-pass-with-gui-support)
-- [Project migration](migrate_v1_to_v2.md) and [1.0.3 release notes](user-guide/releases/1.0.3.md)
+- [Project migration](migrate_v1_to_v2.md) and [1.0.4 release notes](user-guide/releases/1.0.4.md)
 
 Build the guide from a clean checkout with
 `uvx --from mkdocs==1.6.1 mkdocs build --strict --site-dir .tmp/docs-preview`.
