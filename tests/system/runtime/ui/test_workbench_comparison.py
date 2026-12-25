@@ -235,7 +235,7 @@ def test_capture_rechecks_action_preconditions_before_decompile(
 
 def test_adapter_never_assigns_persistent_started_state() -> None:
     path = Path(WorkbenchComparisonAdapter.__module__.replace(".", "/") + ".py")
-    source_path = Path(__file__).parents[3] / "src" / path
+    source_path = Path(__file__).parents[4] / "src" / path
     tree = ast.parse(source_path.read_text(encoding="utf-8"))
 
     assignments = [

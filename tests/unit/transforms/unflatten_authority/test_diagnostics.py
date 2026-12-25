@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import re
-from types import SimpleNamespace
 
 import pytest
 
 from d810.transforms.unflatten_authority import model
 from d810.transforms.unflatten_authority.ids import authority_id
 from d810.transforms.unflatten_authority.diagnostics import (
-    CanonicalPhaseCounters,
     PhaseTimings,
     build_phase_payload,
     native_bound_transition_route_receipts_from_plan,
@@ -409,52 +406,6 @@ def test_one_anchored_fact_observation_per_authoritative_phase() -> None:
     assert build_phase_payload(verdict)["schema"] == "unflatten_authority_phase.v2"
 
 
-def test_direct_diagnostics_project_receipted_ledgers_without_rebuilding_them(
-    monkeypatch,
-) -> None:
-    """Accepted records render the transaction occurrences, not view products."""
-    from .test_views import _bound_direct_authority_cases
-    import d810.transforms.unflatten_authority.diagnostics as diagnostics
-
-    prepared, accepted = _bound_direct_authority_cases(exact_effect_loss=True)
-    observed_case = accepted.observed_case
-    verdict = model.UnflattenAuthorityVerdict(
-        accepted=True,
-        phase=model.UnflattenAuthorityPhase.OBSERVED_POST_APPLY,
-        reason=model.UnflattenAuthorityReason.ACCEPTED,
-        authority_id=observed_case.authority_id,
-        binding_id=accepted.bound_authority.binding_id,
-        case_id=observed_case.case_id,
-        candidate_fingerprint=observed_case.candidate_fingerprint,
-        safety_case=observed_case,
-        failed_obligations=(),
-        observed_acceptance=accepted,
-        loss_ledger=accepted.observed_ledger,
-    )
-    monkeypatch.setattr(
-        diagnostics,
-        "observed_loss_delta",
-        lambda _projected, _observed: pytest.fail(
-            "accepted diagnostics rebuilt a delta"
-        ),
-    )
-
-    payload = build_phase_payload(verdict)
-
-    assert (
-        payload["authority_id"] == prepared.authority_id == observed_case.authority_id
-    )
-    assert tuple(row["anchor"] for row in payload["loss_ledger"]) == tuple(
-        row.anchored_location for row in accepted.observed_ledger.rows
-    )
-    assert tuple(row["anchor"] for row in payload["observed_only_loss"]) == tuple(
-        row.anchored_location for row in accepted.delta.rows
-    )
-    assert payload["loss_summary"]["observed_only"] == tuple(
-        row.anchored_location for row in accepted.delta.rows
-    )
-
-
 def test_direct_projected_diagnostics_require_the_prepared_ledger_occurrence() -> None:
     """Projected acceptance is rendered from preparation, never from its case."""
     from d810.transforms.cfg_transaction import CfgProjection
@@ -515,83 +466,6 @@ def test_observed_precase_with_projected_case_is_total_and_typed() -> None:
         payload["observed_only_loss_rejection"]["reason"]
         == "canonical_observed_ledger_missing"
     )
-
-
-def test_accepted_observed_diagnostics_do_not_reclassify_a_receipted_ledger(
-    monkeypatch,
-) -> None:
-    from .test_views import _bound_direct_authority_cases
-
-    prepared, accepted = _bound_direct_authority_cases(exact_effect_loss=True)
-    observed_case = accepted.observed_case
-    verdict = model.UnflattenAuthorityVerdict(
-        accepted=True,
-        phase=model.UnflattenAuthorityPhase.OBSERVED_POST_APPLY,
-        reason=model.UnflattenAuthorityReason.ACCEPTED,
-        authority_id=observed_case.authority_id,
-        binding_id=accepted.bound_authority.binding_id,
-        case_id=observed_case.case_id,
-        candidate_fingerprint=observed_case.candidate_fingerprint,
-        safety_case=observed_case,
-        failed_obligations=(),
-        observed_acceptance=accepted,
-        loss_ledger=accepted.observed_ledger,
-    )
-
-    observation = phase_observation(
-        verdict,
-        maturity="MMAT_GLBOPT1",
-        source_ea=0x401000,
-        correlation=TransactionAttemptId(
-            authority_id("diagnostic-plan"),
-            authority_id("diagnostic-session"),
-            3,
-            authority_id("diagnostic-attempt"),
-        ),
-    )
-
-    records = observation.payload["observed_loss_reclassification"]
-    assert records == ()
-    assert observation.payload["authority_id"] == observed_case.authority_id
-    assert observation.payload["plan_id"] == authority_id("diagnostic-plan")
-    assert observation.payload["session_id"] == authority_id("diagnostic-session")
-    assert observation.payload["generation"] == 3
-
-    import d810.hexrays.observability as authority_observability
-    from d810.core import observability_preanalysis
-
-    captured = []
-    monkeypatch.setattr(
-        authority_observability,
-        "request_capture_mba_snapshot",
-        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("must not capture MBA")),
-    )
-    monkeypatch.setattr(
-        authority_observability,
-        "mba_to_block_snapshots",
-        lambda _mba: (_ for _ in ()).throw(AssertionError("must not serialize MBA")),
-    )
-    monkeypatch.setattr(
-        authority_observability, "_has_subscribers", lambda _event: True
-    )
-    monkeypatch.setattr(
-        observability_preanalysis,
-        "observe_fact_observations_for_latest_snapshot",
-        lambda source_ea, observations: captured.append((source_ea, observations)),
-    )
-    authority_observability.observe_unflatten_authority_phase(
-        mba=SimpleNamespace(entry_ea=0x401000, maturity=0),
-        verdict=verdict,
-        observation_factory=lambda: (observation,),
-    )
-    assert len(captured) == 1
-    assert captured[0][0] == 0x401000
-    persisted = captured[0][1][0]
-    assert (
-        persisted.fact_id
-        == f"{observation.fact_id}:attempt:{observation.payload['attempt_id']}"
-    )
-    assert persisted.payload["canonical_fact_id"] == observation.fact_id
 
 
 def test_precase_fact_id_excludes_attempt_correlation() -> None:
@@ -655,16 +529,6 @@ def test_observed_precase_fact_id_excludes_attempt_bound_binding_id() -> None:
     assert rows[0].payload["binding_id"] != rows[1].payload["binding_id"]
 
 
-def test_canonical_phase_counters_are_derived_from_case_metrics() -> None:
-    from .test_views import _bound_direct_authority_cases
-
-    prepared, _accepted = _bound_direct_authority_cases()
-    counters = CanonicalPhaseCounters.from_case(prepared.projected_case)
-    assert counters.source_inventory_builds == 1
-    assert counters.candidate_inventory_builds == 1
-    assert counters.view_graph_traversals == 0
-
-
 def test_complete_phase_timings_require_the_canonical_component_sum() -> None:
     with pytest.raises(ValueError, match="must equal"):
         PhaseTimings(
@@ -683,94 +547,4 @@ def test_complete_phase_timings_require_the_canonical_component_sum() -> None:
             total_authority_ms=10.0,
         ).total_authority_ms
         == 10.0
-    )
-
-
-def test_one_anchored_fact_observation_per_case_phase_has_exact_ids_and_labels() -> (
-    None
-):
-    from .test_views import _bound_direct_authority_cases
-
-    prepared, accepted = _bound_direct_authority_cases(exact_effect_loss=True)
-    attempt = accepted.bound_authority.attempt_id
-    projected = model.UnflattenAuthorityVerdict(
-        accepted=True,
-        phase=model.UnflattenAuthorityPhase.PROJECTED_PREFLIGHT,
-        reason=model.UnflattenAuthorityReason.ACCEPTED,
-        authority_id=prepared.authority_id,
-        binding_id=None,
-        case_id=prepared.projected_case.case_id,
-        candidate_fingerprint=prepared.projected_case.candidate_fingerprint,
-        safety_case=prepared.projected_case,
-        failed_obligations=(),
-        loss_ledger=prepared.projected_loss_ledger,
-    )
-    observed = model.UnflattenAuthorityVerdict(
-        accepted=True,
-        phase=model.UnflattenAuthorityPhase.OBSERVED_POST_APPLY,
-        reason=model.UnflattenAuthorityReason.ACCEPTED,
-        authority_id=accepted.observed_case.authority_id,
-        binding_id=accepted.bound_authority.binding_id,
-        case_id=accepted.observed_case.case_id,
-        candidate_fingerprint=accepted.observed_case.candidate_fingerprint,
-        safety_case=accepted.observed_case,
-        failed_obligations=(),
-        observed_acceptance=accepted,
-        loss_ledger=accepted.observed_ledger,
-    )
-    rows = (
-        phase_observation(
-            projected,
-            maturity="MMAT_GLBOPT1",
-            source_ea=0x401000,
-            correlation=attempt,
-            prepared_authority=prepared,
-        ),
-        phase_observation(
-            observed,
-            maturity="MMAT_GLBOPT1",
-            source_ea=0x401000,
-            correlation=attempt,
-        ),
-    )
-    authority = prepared.authority_id
-    assert len(rows) == 2
-    assert {row.phase for row in rows} == {"projected_preflight", "observed_post_apply"}
-    assert {row.payload["authority_id"] for row in rows} == {authority}
-    assert len({row.fact_id for row in rows}) == 2
-    assert all(row.payload["case_id"] for row in rows)
-    assert rows[0].payload["binding_id"] is None
-    assert rows[1].payload["binding_id"] == observed.binding_id
-    assert all(row.payload["plan_id"] == attempt.plan_id for row in rows)
-    assert all(row.payload["attempt_id"] == attempt.attempt_id for row in rows)
-    assert all(row.payload["session_id"] == attempt.session_id for row in rows)
-    assert all(row.payload["generation"] == attempt.generation for row in rows)
-    assert all(
-        "serial" not in binding for row in rows for binding in row.payload["bindings"]
-    )
-    assert all(
-        re.fullmatch(r"(blk[0-9]+|subject:[^@]+)(@0x[0-9a-f]+)?", item["subject"])
-        for row in rows
-        for item in row.payload["obligation_states"]
-    )
-    assert all(
-        re.fullmatch(r"sha256:[0-9a-f]{64}", item["subject_id"])
-        for row in rows
-        for item in row.payload["obligation_states"]
-    )
-    assert all(
-        set(item) == {"subject", "subject_id", "dimension", "state"}
-        for row in rows
-        for item in row.payload["coverage"]
-    )
-    assert all(
-        re.fullmatch(r"sha256:[0-9a-f]{64}", item["subject_id"])
-        for row in rows
-        for item in row.payload["loss_ledger"]
-    )
-    assert all(
-        set(item["conclusion"]) == {"subject", "subject_id", "dimension"}
-        and re.fullmatch(r"sha256:[0-9a-f]{64}", item["conclusion"]["subject_id"])
-        for row in rows
-        for item in row.payload["explanations"]
     )

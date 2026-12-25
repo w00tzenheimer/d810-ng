@@ -18,7 +18,7 @@ from d810.ir.flowgraph import (
 
 def _lift_block_without_ida():
     """Extract the pure adapter body without importing the IDA module."""
-    source_path = Path(__file__).parents[4] / "src/d810/hexrays/mutation/ir_translator.py"
+    source_path = Path(__file__).parents[5] / "src/d810/hexrays/mutation/ir_translator.py"
     tree = ast.parse(source_path.read_text())
     function = next(
         node for node in tree.body
@@ -42,7 +42,7 @@ def _lift_block_without_ida():
 
 
 def _classifier():
-    source_path = Path(__file__).parents[4] / "src/d810/hexrays/mutation/ir_translator.py"
+    source_path = Path(__file__).parents[5] / "src/d810/hexrays/mutation/ir_translator.py"
     tree = ast.parse(source_path.read_text())
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "classify_backend_opcode")
     from d810.hexrays.instruction_vocabulary import (
@@ -61,7 +61,7 @@ def _classifier():
 
 
 def _operand_classifier():
-    source_path = Path(__file__).parents[4] / "src/d810/hexrays/mutation/ir_translator.py"
+    source_path = Path(__file__).parents[5] / "src/d810/hexrays/mutation/ir_translator.py"
     tree = ast.parse(source_path.read_text())
     function = next(
         node for node in tree.body
@@ -82,7 +82,7 @@ def _operand_classifier():
 
 def _capture_mop_snapshot_without_ida():
     """Extract the live mop adapter with the smallest backend vocabulary."""
-    source_path = Path(__file__).parents[4] / "src/d810/hexrays/mutation/ir_translator.py"
+    source_path = Path(__file__).parents[5] / "src/d810/hexrays/mutation/ir_translator.py"
     tree = ast.parse(source_path.read_text())
     helper = next(
         node for node in tree.body
@@ -118,7 +118,7 @@ def _capture_mop_snapshot_without_ida():
 
 def _live_assertion_classifier_without_ida():
     source_path = (
-        Path(__file__).parents[4] / "src/d810/hexrays/mutation/ir_translator.py"
+        Path(__file__).parents[5] / "src/d810/hexrays/mutation/ir_translator.py"
     )
     tree = ast.parse(source_path.read_text())
     function = next(
@@ -134,7 +134,7 @@ def _live_assertion_classifier_without_ida():
 
 
 def _control_flow_classifier():
-    source_path = Path(__file__).parents[4] / "src/d810/hexrays/mutation/ir_translator.py"
+    source_path = Path(__file__).parents[5] / "src/d810/hexrays/mutation/ir_translator.py"
     tree = ast.parse(source_path.read_text())
     function = next(
         node for node in tree.body
@@ -292,7 +292,7 @@ def test_lift_block_preserves_independent_live_tail_provenance() -> None:
 
 
 def test_portable_graph_lift_disables_transitional_rich_operands() -> None:
-    source_path = Path(__file__).parents[4] / "src/d810/hexrays/mutation/ir_translator.py"
+    source_path = Path(__file__).parents[5] / "src/d810/hexrays/mutation/ir_translator.py"
     tree = ast.parse(source_path.read_text())
     lift = next(
         node for node in tree.body

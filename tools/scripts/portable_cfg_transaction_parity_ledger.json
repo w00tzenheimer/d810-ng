@@ -142,7 +142,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/hexrays/ir/test_mba_identity_index.py::def test_plan_block_receipt_preserves_requested_and_returned_coordinates",
-        "current": "tests/unit/hexrays/ir/test_mba_identity_index.py::def test_plan_block_receipt_preserves_requested_and_returned_coordinates"
+        "current": "tests/system/runtime/hexrays/ir/test_mba_identity_index.py::def test_plan_block_receipt_preserves_requested_and_returned_coordinates"
       }
     },
     {
@@ -159,7 +159,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/hexrays/ir/test_mba_identity_index.py::def test_generic_insert_cannot_consume_a_typed_plan_reservation",
-        "current": "tests/unit/hexrays/ir/test_mba_identity_index.py::def test_generic_insert_cannot_consume_a_typed_plan_reservation"
+        "current": "tests/system/runtime/hexrays/ir/test_mba_identity_index.py::def test_generic_insert_cannot_consume_a_typed_plan_reservation"
       }
     },
     {
@@ -176,7 +176,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/hexrays/ir/test_mba_identity_index.py::def test_plan_block_replay_allocates_new_attempt_local_realization",
-        "current": "tests/unit/hexrays/ir/test_mba_identity_index.py::def test_plan_block_replay_allocates_new_attempt_local_realization"
+        "current": "tests/system/runtime/hexrays/ir/test_mba_identity_index.py::def test_plan_block_replay_allocates_new_attempt_local_realization"
       }
     },
     {
@@ -193,7 +193,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/hexrays/ir/test_mba_identity_index.py::def test_serial_space_imports_are_observed_not_created",
-        "current": "tests/unit/hexrays/ir/test_mba_identity_index.py::def test_serial_space_imports_are_observed_not_created"
+        "current": "tests/system/runtime/hexrays/ir/test_mba_identity_index.py::def test_serial_space_imports_are_observed_not_created"
       }
     },
     {
@@ -229,7 +229,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_every_preflight_obligation_rejects_before_any_mutation",
-        "current": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_prepublication_failure_discards_stage_without_exposing_roots"
+        "current": "tests/system/runtime/hexrays/mutation/test_fragment_publication_gateway.py::def test_prepublication_failure_discards_stage_without_exposing_roots"
       }
     },
     {
@@ -300,7 +300,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_live_divergence_poisons_generation_without_cleanup_and_restarts_once",
-        "current": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_live_divergence_poisons_generation_without_cleanup_and_restarts_once"
+        "current": "tests/system/runtime/hexrays/mutation/test_fragment_publication_gateway.py::def test_live_divergence_poisons_generation_without_cleanup_and_restarts_once"
       }
     },
     {
@@ -317,7 +317,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_generation_poison_invalidates_sibling_gateway_over_shared_index",
-        "current": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_generation_poison_invalidates_sibling_gateway_over_shared_index"
+        "current": "tests/system/runtime/hexrays/mutation/test_fragment_publication_gateway.py::def test_generation_poison_invalidates_sibling_gateway_over_shared_index"
       }
     },
     {
@@ -385,7 +385,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/core/diag/test_mutation_timeline.py::def test_cfg_transaction_authority_and_creation_witness_survive_restart",
-        "current": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_gateway_commits_only_after_pre_and_post_semantic_validation"
+        "current": "tests/system/runtime/hexrays/mutation/test_fragment_publication_gateway.py::def test_gateway_commits_only_after_pre_and_post_semantic_validation"
       }
     },
     {
@@ -589,7 +589,7 @@
       },
       "acceptance_test": {
         "donor": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_post_root_live_cfg_contract_runs_before_commit",
-        "current": "tests/unit/hexrays/mutation/test_fragment_publication_gateway.py::def test_post_root_live_cfg_contract_runs_before_commit"
+        "current": "tests/system/runtime/hexrays/mutation/test_fragment_publication_gateway.py::def test_post_root_live_cfg_contract_runs_before_commit"
       }
     },
     {
