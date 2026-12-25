@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 from pathlib import Path
+from d810.core import ida_compat
 from d810.core.typing import Any, Callable, Optional
 
 import idaapi
@@ -321,8 +322,9 @@ def run_deobfuscation_test(
             if decompiled_after is None:
                 state.stop_d810()
                 failure = idaapi.hexrays_failure_t()
-                failed_function = idaapi.get_func(func_ea)
-                idaapi.decompile_func(
+                failed_function = ida_compat.get_func_pointer(idaapi, func_ea)
+                ida_compat.decompile_func(
+                    idaapi,
                     failed_function,
                     failure,
                     idaapi.DECOMP_NO_CACHE,

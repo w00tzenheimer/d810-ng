@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import enum
 
+from d810.core import ida_compat
 from d810.core.typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 
@@ -49,10 +50,10 @@ def is_code_ea(ea: int) -> bool:
 
 
 def get_func_safe(ea: int):
-    """Safe wrapper around ida_funcs.get_func(). Returns None for invalid EAs."""
+    """Safe wrapper around ida_compat.get_func(). Returns None for invalid EAs."""
     if not is_valid_database_ea(ea):
         return None
-    return ida_funcs.get_func(ea)
+    return ida_compat.get_func(ida_funcs, ea)
 
 
 def get_flags_safe(ea: int) -> int:

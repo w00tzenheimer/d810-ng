@@ -14,6 +14,7 @@ import idaapi
 import idc
 import pytest
 
+from d810.core import ida_compat
 from d810.hexrays.utils.ida_utils import is_never_written_var
 
 
@@ -34,7 +35,7 @@ class TestIsNeverWrittenVarRealIDA:
         candidate_ea = idaapi.BADADDR
 
         # Iterate through all segments
-        seg = idaapi.get_first_seg()
+        seg = ida_compat.get_segment(idaapi, idaapi.get_first_segment_ea())
         while seg is not None:
             # Check if writable segment (e.g., .data, .bss)
             if seg.perm & idaapi.SEGPERM_WRITE:
@@ -66,7 +67,9 @@ class TestIsNeverWrittenVarRealIDA:
                     break
 
             # Move to next segment
-            seg = idaapi.get_next_seg(seg.start_ea)
+            seg = ida_compat.get_segment(
+                idaapi, idaapi.get_next_segment_ea(seg.start_ea)
+            )
 
         if candidate_ea == idaapi.BADADDR:
             pytest.skip("No suitable address with write xrefs found")
@@ -116,7 +119,7 @@ class TestIsNeverWrittenVarRealIDA:
         candidate_ea = idaapi.BADADDR
 
         # Iterate through all segments
-        seg = idaapi.get_first_seg()
+        seg = ida_compat.get_segment(idaapi, idaapi.get_first_segment_ea())
         while seg is not None:
             # Check if writable segment (e.g., .data, .bss)
             if seg.perm & idaapi.SEGPERM_WRITE:
@@ -140,7 +143,9 @@ class TestIsNeverWrittenVarRealIDA:
                     break
 
             # Move to next segment
-            seg = idaapi.get_next_seg(seg.start_ea)
+            seg = ida_compat.get_segment(
+                idaapi, idaapi.get_next_segment_ea(seg.start_ea)
+            )
 
         if candidate_ea == idaapi.BADADDR:
             pytest.skip("No suitable address with no xrefs found")
@@ -155,7 +160,7 @@ class TestIsNeverWrittenVarRealIDA:
     def test_function_entry_no_write_xrefs(self, ida_database):
         """Code addresses (function entries) should have no write xrefs."""
         # Find any function
-        func_ea = idaapi.get_func(ida_database["min_ea"])
+        func_ea = ida_compat.get_func(idaapi, ida_database["min_ea"])
         if func_ea is None:
             # Try to find first function
             func_ea = idc.get_next_func(ida_database["min_ea"])
@@ -201,7 +206,7 @@ class TestIsNeverWrittenVarRealIDA:
         readonly_ea = idaapi.BADADDR
 
         # Iterate through all segments
-        seg = idaapi.get_first_seg()
+        seg = ida_compat.get_segment(idaapi, idaapi.get_first_segment_ea())
         while seg is not None:
             # Check if read-only (has read but not write permission)
             if (seg.perm & idaapi.SEGPERM_READ) and not (
@@ -224,7 +229,9 @@ class TestIsNeverWrittenVarRealIDA:
                     break
 
             # Move to next segment
-            seg = idaapi.get_next_seg(seg.start_ea)
+            seg = ida_compat.get_segment(
+                idaapi, idaapi.get_next_segment_ea(seg.start_ea)
+            )
 
         if readonly_ea == idaapi.BADADDR:
             pytest.skip("No suitable read-only data address found")

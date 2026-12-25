@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 
+from d810.core import ida_compat
 from d810.core.logging import getLogger
 from d810.ui.actions.export_disasm_logic import MasmPrinter, masm_sext64
 
@@ -76,7 +77,7 @@ class _FunctionMasmEmitter:
     """Emits one function (+ its referenced data/call closure) as ml64 MASM."""
 
     def __init__(self, func_ea: int) -> None:
-        self.func = ida_funcs.get_func(func_ea)
+        self.func = ida_compat.get_func(ida_funcs, func_ea)
         if self.func is None:
             raise ValueError(f"no function at {func_ea:#x}")
         self.start = self.func.start_ea
@@ -88,7 +89,10 @@ class _FunctionMasmEmitter:
         try:
             self._block_starts = frozenset(
                 int(block.start_ea)
-                for block in ida_gdl.FlowChart(self.func, flags=ida_gdl.FC_PREDS)
+                for block in ida_gdl.FlowChart(
+                    ida_compat.get_func_pointer(ida_funcs, self.start),
+                    flags=ida_gdl.FC_PREDS,
+                )
                 if self.start <= int(block.start_ea) < self.end
             )
         except Exception:
@@ -149,7 +153,7 @@ class _FunctionMasmEmitter:
     def _record_symbol(self, ea: int, name: str) -> None:
         if self._in_func(ea):
             return  # internal label, emitted inline
-        if ida_funcs.get_func(ea) is not None or _is_import(ea):
+        if ida_compat.get_func(ida_funcs, ea) is not None or _is_import(ea):
             self.proc_externs.setdefault(name, ea)
         else:
             self.data_refs.setdefault(ea, name)
@@ -387,7 +391,7 @@ def _op_ftype(ea: int, n: int) -> int:
 
 
 def _is_import(ea: int) -> bool:
-    seg = ida_segment.getseg(ea)
+    seg = ida_compat.get_segment(ida_segment, ea)
     return bool(seg) and seg.type == ida_segment.SEG_XTRN
 
 

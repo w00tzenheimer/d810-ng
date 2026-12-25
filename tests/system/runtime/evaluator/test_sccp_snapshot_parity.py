@@ -13,6 +13,7 @@ import idaapi
 import idc
 import pytest
 
+from d810.core import ida_compat
 from d810.core import CythonMode
 from d810.evaluator.hexrays_microcode import p_sccp
 from d810.evaluator.hexrays_microcode import _fast_sccp
@@ -102,11 +103,11 @@ def _resolve_function_ea() -> int:
 
 
 def _gen_microcode(func_ea: int, maturity: int):
-    func = idaapi.get_func(func_ea)
+    func = ida_compat.get_func(idaapi, func_ea)
     if func is None:
         return None
     return ida_hexrays.gen_microcode(
-        ida_hexrays.mba_ranges_t(func),
+        ida_compat.microcode_ranges(ida_hexrays, func),
         ida_hexrays.hexrays_failure_t(),
         None,
         ida_hexrays.DECOMP_NO_WAIT,

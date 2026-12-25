@@ -12,6 +12,7 @@ import ida_bytes
 import ida_segment
 import idaapi
 
+from d810.core import ida_compat
 from d810.analyses.value_flow.global_constness import GlobalConstReason
 from d810.backends.hexrays.evidence.global_constness import decide_hexrays_global_read
 from d810.testing.cases import BinaryOverride, DeobfuscationCase
@@ -31,7 +32,7 @@ def _get_default_binary() -> str:
 
 def _find_in_readonly_data(target_value: int, size: int = 8) -> int:
     pattern = struct.pack("<Q" if size == 8 else "<I", target_value)
-    segment = ida_segment.get_first_seg()
+    segment = ida_compat.get_segment(ida_segment, ida_segment.get_first_segment_ea())
     while segment is not None:
         permissions = int(segment.perm)
         if (
@@ -44,7 +45,9 @@ def _find_in_readonly_data(target_value: int, size: int = 8) -> int:
                 if ida_bytes.get_bytes(ea, size) == pattern:
                     return ea
                 ea += 1
-        segment = ida_segment.get_next_seg(segment.start_ea)
+        segment = ida_compat.get_segment(
+            ida_segment, ida_segment.get_next_segment_ea(segment.start_ea)
+        )
     return idaapi.BADADDR
 
 

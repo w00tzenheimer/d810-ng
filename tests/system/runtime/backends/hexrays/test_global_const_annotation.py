@@ -15,6 +15,7 @@ import ida_typeinf
 import ida_xref
 import idaapi
 
+from d810.core import ida_compat
 from d810.backends.hexrays.global_const_annotation import (
     GlobalConstAnnotationStatus,
     acknowledge_global_const_proposals,
@@ -81,12 +82,12 @@ def _lookup_table_access():
     function_ea = _function_ea("global_const_simple_lookup")
     if function_ea == idaapi.BADADDR:
         pytest.skip("global_const_simple_lookup not found")
-    function = idaapi.get_func(function_ea)
+    function = ida_compat.get_func(idaapi, function_ea)
     if function is None:
         pytest.skip("global_const_simple_lookup function object unavailable")
 
     for maturity in (ida_hexrays.MMAT_CALLS, ida_hexrays.MMAT_GLBOPT1):
-        ranges = ida_hexrays.mba_ranges_t(function)
+        ranges = ida_compat.microcode_ranges(ida_hexrays, function)
         failure = ida_hexrays.hexrays_failure_t()
         mba = ida_hexrays.gen_microcode(
             ranges,

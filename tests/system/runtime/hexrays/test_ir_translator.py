@@ -20,6 +20,7 @@ import pytest
 
 ida_hexrays = pytest.importorskip("ida_hexrays")
 
+from d810.core import ida_compat
 from d810.core.events import EventEmitter
 from d810.core.diag import create_diag_database
 from d810.core.diag.event_handlers import (
@@ -700,11 +701,11 @@ def _get_real_mba():
         if func_ea == idaapi.BADADDR:
             continue
 
-        func = idaapi.get_func(func_ea)
+        func = ida_compat.get_func(idaapi, func_ea)
         if func is None:
             continue
 
-        mbr = ida_hexrays.mba_ranges_t(func)
+        mbr = ida_compat.microcode_ranges(ida_hexrays, func)
         hf = ida_hexrays.hexrays_failure_t()
         mba = ida_hexrays.gen_microcode(
             mbr,

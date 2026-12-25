@@ -15,6 +15,7 @@ Supports x86-64 and ARM64 architectures.
 from __future__ import annotations
 
 import enum
+from d810.core import ida_compat
 from d810.core.typing import TYPE_CHECKING
 
 import ida_bytes
@@ -181,7 +182,7 @@ def _analyze_identity_function(func_ea: int) -> bool:
     Returns:
         True if function is identity, False otherwise
     """
-    func = ida_funcs.get_func(func_ea)
+    func = ida_compat.get_func(ida_funcs, func_ea)
     if not func:
         return False
 
@@ -354,7 +355,7 @@ def resolve_global_pointer(ptr_addr: int) -> int | None:
         return None
 
     # Check if ptr_addr is in a data segment
-    seg = ida_segment.getseg(ptr_addr)
+    seg = ida_compat.get_segment(ida_segment, ptr_addr)
     if not seg:
         return None
 
@@ -375,7 +376,7 @@ def resolve_global_pointer(ptr_addr: int) -> int | None:
         return None
 
     # Validate target is in a code segment
-    target_seg = ida_segment.getseg(target)
+    target_seg = ida_compat.get_segment(ida_segment, target)
     if not target_seg:
         return None
 

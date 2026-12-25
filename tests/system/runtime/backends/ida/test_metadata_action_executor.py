@@ -37,6 +37,7 @@ ida_nalt = pytest.importorskip("ida_nalt")
 idaapi = pytest.importorskip("idaapi")
 idautils = pytest.importorskip("idautils")
 
+from d810.core import ida_compat
 from d810.backends.ida.native_patch.metadata import (  # noqa: E402
     IdaMetadataActionExecutor,
     UnexecutableMetadataAction,
@@ -46,7 +47,7 @@ from d810.transforms.native_patch_plan import NativeMetadataActionKind  # noqa: 
 
 def _first_function_with_min_size(min_size: int = 0x20) -> int:
     for ea in idautils.Functions():
-        func = ida_funcs.get_func(ea)
+        func = ida_compat.get_func(ida_funcs, ea)
         if func is not None and (func.end_ea - func.start_ea) >= min_size:
             return int(ea)
     pytest.fail("no function large enough in the fixture")
@@ -63,7 +64,7 @@ def _first_function_without_switch_info() -> int:
 def _first_instruction_tail() -> int:
     """Find a real non-head byte inside a multi-byte instruction."""
     for function_ea in idautils.Functions():
-        function = ida_funcs.get_func(function_ea)
+        function = ida_compat.get_func(ida_funcs, function_ea)
         if function is None:
             continue
         ea = int(function.start_ea)
@@ -328,7 +329,7 @@ class TestIdaMetadataActionExecutor:
 
         before = executor.read_state(kind, func_ea)
         assert before.startswith("cref3:")
-        target = int(ida_funcs.get_func(func_ea).end_ea) - 1
+        target = int(ida_compat.get_func(ida_funcs, func_ea).end_ea) - 1
         # Preserve the whole xref type word: in particular, the user-owned
         # bit must survive the gateway's eventual restore.
         rows = {
@@ -361,7 +362,7 @@ class TestIdaMetadataActionExecutor:
         executor = IdaMetadataActionExecutor()
         kind = NativeMetadataActionKind.UPDATE_XREF
         for candidate_ea in idautils.Functions():
-            func = ida_funcs.get_func(candidate_ea)
+            func = ida_compat.get_func(ida_funcs, candidate_ea)
             if func is None:
                 continue
             source_ea = int(func.start_ea)
@@ -373,9 +374,8 @@ class TestIdaMetadataActionExecutor:
             }
             targets = [
                 int(item_ea)
-                for item_ea in idautils.FuncItems(source_ea)
-                if int(item_ea) != source_ea
-                and int(item_ea) not in existing_targets
+                for item_ea in ida_compat.func_items(idautils, ida_funcs, source_ea)
+                if int(item_ea) != source_ea and int(item_ea) not in existing_targets
             ]
             if len(targets) < 2:
                 continue
@@ -418,8 +418,8 @@ class TestIdaMetadataActionExecutor:
         before = executor.read_state(kind, func_ea)
         assert before.startswith("tail:")
 
-        start_ea = int(ida_funcs.get_func(func_ea).start_ea)
-        end_ea = int(ida_funcs.get_func(func_ea).end_ea)
+        start_ea = int(ida_compat.get_func(ida_funcs, func_ea).start_ea)
+        end_ea = int(ida_compat.get_func(ida_funcs, func_ea).end_ea)
         shrunk = f"tail:{start_ea:#x}-{end_ea - 0x10:#x}"
 
         with pytest.raises(UnexecutableMetadataAction):
@@ -721,7 +721,7 @@ class TestIdaMetadataActionExecutor:
         far = int(ida_ua.o_far)
         candidates: dict[str, tuple[int, int, int, int, str]] = {}
         for segment_ea in idautils.Segments():
-            segment = idaapi.getseg(segment_ea)
+            segment = ida_compat.get_segment(idaapi, segment_ea)
             assert segment is not None
             ea = int(segment.start_ea)
             while ea < int(segment.end_ea):
@@ -962,7 +962,7 @@ class TestIdaMetadataActionExecutor:
         state = executor.read_state(kind, func_ea)
 
         assert state.startswith("chunks:")
-        func = ida_funcs.get_func(func_ea)
+        func = ida_compat.get_func(ida_funcs, func_ea)
         assert f"{int(func.start_ea):#x}-{int(func.end_ea):#x}" in state, (
             "the entry chunk must appear in the extent token"
         )

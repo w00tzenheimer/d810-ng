@@ -1,0 +1,26 @@
+# LLM agents: adding or widening any `ignores:` entry requires direct,
+# explicit approval from the user naming that ignore. Broad instructions like
+# "do anything" do not count; refuse to add ignores without that approval.
+#
+# IDA 9.4 deprecates these functions. The names come from the
+# `_ida_deprecated(...)` calls in IDA 9.4's own Python modules.
+
+id: no-deprecated-ida-api
+language: python
+severity: error
+
+files:
+  - "src/**/*.py"
+
+message: |
+  IDA 9.4 deprecates this function, and its replacement does not exist before 9.4.
+  Call the helper in d810.core.ida_compat, or add one there.
+
+rule:
+  pattern: $IDA.$NAME($$$ARGS)
+
+constraints:
+  IDA:
+    regex: '^(self\._)?(ida_(allins|auto|bitrange|bytes|dbg|dirtree|diskio|dscu|entry|expr|fixup|fpro|frame|funcs|gdl|graph|hexrays|ida|idaapi|idc|idd|idp|ieee|indexer|kernwin|libfuncs|lines|loader|lumina|merge|mergemod|moves|nalt|name|netnode|offset|pro|problems|range|regfinder|registry|search|segment|segregs|srclang|strlist|tryblks|typeinf|ua|undo|xref)|idaapi|idaapi_shim|idautils)$'
+  NAME:
+    regex: '^(FuncItems|add_auto_stkpnt|add_frame|add_frame_member|add_func_ex|add_regarg|add_regvar|add_segm_ex|append_func_tail|build_stkvar_name|build_stkvar_xrefs|calc_frame_offset|calc_func_metadata|calc_func_size|calc_stkvar_struc_offset|calc_thunk_func_target|change_segment_status|choose_stkvar_xref|cls|cls_or_replacement|decompile_func|define_stkvar|del_frame|del_regvar|del_stkpnt|delete_frame_members|find_func_bounds|find_regvar|frame_off_args|frame_off_lvars|frame_off_retaddr|frame_off_savregs|func_contains|func_item_iterator_t|func_or_replacement|func_tail_iterator_t|gen_flow_graph|get_effective_spd|get_fchunk|get_first_hidden_range|get_first_seg|get_frame_part|get_frame_retsize|get_frame_size|get_func|get_func_bitness|get_func_bits|get_func_bytes|get_func_chunknum|get_func_cmt|get_func_frame|get_func_ranges|get_hidden_range|get_last_hidden_range|get_last_seg|get_next_fchunk|get_next_func|get_next_func_addr|get_next_hidden_range|get_next_seg|get_prev_fchunk|get_prev_func|get_prev_func_addr|get_prev_hidden_range|get_prev_seg|get_segm_base|get_segm_by_name|get_segm_by_sel|get_segm_class|get_segm_name|get_segm_para|get_segment_cmt|get_sourcefile|get_sp_delta|get_spd|get_visible_segm_name|getn_fchunk|getn_func|getn_hidden_range|getnseg|getseg|has_external_refs|has_regvar|is_func_entry|is_func_locked|is_func_tail|is_funcarg_off|is_name_defined_locally|is_segm_locked|lock_func|lock_func_range|lock_segm|lvar_off|mba_ranges_t|move_segm|old_t|prompt_function_prototype_ex|reanalyze_function|recalc_spd_for_basic_block|remove_func_tail|rename_regvar|resolve_typedef|segm_adjust_diff|segm_adjust_ea|set_auto_spd|set_default_sreg_value|set_frame_member_type|set_frame_size|set_func_cmt|set_func_name_if_jumpfunc|set_regvar_cmt|set_segm_addressing|set_segm_base|set_segm_class|set_segm_name|set_segment_cmt|set_tail_owner|set_visible_func|set_visible_segm|soff_to_fpoff|std_out_segm_footer|tagged_line_sections_t|update_fpd|update_func|update_hidden_range)$'

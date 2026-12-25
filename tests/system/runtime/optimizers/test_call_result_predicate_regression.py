@@ -9,6 +9,7 @@ import idaapi
 import ida_bytes
 import idc
 
+from d810.core import ida_compat
 from d810.analyses.value_flow import CALL_RETURN_VALUE_FACT_TYPE
 from d810.analyses.value_flow.model import FactStatus, FactMapping, ValidatedFactView
 from d810.analyses.value_flow.observation import FactObservation
@@ -93,7 +94,7 @@ class TestCallResultPredicateRegression:
         assert any(
             "dword_" in format_minsn_t(instruction) for instruction in later_writes
         )
-        function = idaapi.get_func(function_ea)
+        function = ida_compat.get_func(idaapi, function_ea)
         disassembly = []
         address = function.start_ea
         while address < function.end_ea:

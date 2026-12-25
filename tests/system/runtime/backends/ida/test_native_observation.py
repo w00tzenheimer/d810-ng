@@ -15,6 +15,7 @@ ida_funcs = pytest.importorskip("ida_funcs")
 ida_hexrays = pytest.importorskip("ida_hexrays")
 idaapi = pytest.importorskip("idaapi")
 
+from d810.core import ida_compat
 from d810.backends.ida.native_patch.observation import (  # noqa: E402
     HANDLER_NAME,
     clear_observation_optins,
@@ -54,7 +55,7 @@ def _target_ea() -> int:
     ea = idaapi.get_name_ea(idaapi.BADADDR, TARGET)
     if ea == idaapi.BADADDR:
         pytest.skip(f"{TARGET} not in fixture")
-    return ida_funcs.get_func(ea).start_ea
+    return ida_compat.get_func(ida_funcs, ea).start_ea
 
 
 class TestNativeObservation:

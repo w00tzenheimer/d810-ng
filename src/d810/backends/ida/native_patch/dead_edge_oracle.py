@@ -107,6 +107,7 @@ import ida_ida
 import ida_ua
 import idaapi
 
+from d810.core import ida_compat
 from d810.backends.ast.z3 import Z3MopProver
 from d810.core.logging import getLogger
 from d810.core.execution_journal import ExecutionAttemptId
@@ -307,12 +308,16 @@ def _dead_edge_state_contract(candidate: DeadEdgeCandidate):
 
     from d810.ir.edge_state_contract import EdgeStateContract
 
-    function = ida_funcs.get_func(int(candidate.function_ea))
+    function = ida_compat.get_func(ida_funcs, int(candidate.function_ea))
     if function is None:
         raise DeadEdgePlanBuildError("dead-edge candidate has no owning function")
     try:
-        source_spd = int(ida_frame.get_spd(function, int(candidate.site_ea)))
-        target_spd = int(ida_frame.get_spd(function, int(candidate.proposed_target_ea)))
+        source_spd = int(
+            ida_compat.get_spd(ida_frame, function, int(candidate.site_ea))
+        )
+        target_spd = int(
+            ida_compat.get_spd(ida_frame, function, int(candidate.proposed_target_ea))
+        )
     except Exception as exc:
         raise DeadEdgePlanBuildError(
             f"cannot prove dead-edge stack state at {candidate.site_ea:#x}"
@@ -906,10 +911,10 @@ def generate_pre_lvars_microcode(function_ea: int):
     of this codebase) rather than importing a test helper from production
     code.
     """
-    func = idaapi.get_func(int(function_ea))
+    func = ida_compat.get_func(idaapi, int(function_ea))
     if func is None:
         return None
-    mbr = ida_hexrays.mba_ranges_t(func)
+    mbr = ida_compat.microcode_ranges(ida_hexrays, func)
     hf = ida_hexrays.hexrays_failure_t()
     return ida_hexrays.gen_microcode(
         mbr, hf, None, ida_hexrays.DECOMP_NO_WAIT, ida_hexrays.MMAT_CALLS

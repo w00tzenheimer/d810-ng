@@ -12,6 +12,7 @@ from __future__ import annotations
 import idaapi
 import idautils
 
+from d810.core import ida_compat
 from d810.core import typing
 from d810.core import getLogger
 from d810.ctree.ast_iteration import get_children
@@ -32,7 +33,7 @@ def get_func_start(addr: int) -> int:
     """Return the start address of the function containing *addr*."""
     if idaapi is None:
         return -1
-    func = idaapi.get_func(addr)
+    func = ida_compat.get_func(idaapi, addr)
     if func is None:
         return idaapi.BADADDR
     return func.start_ea

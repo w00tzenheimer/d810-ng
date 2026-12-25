@@ -1321,6 +1321,13 @@ from d810.ir.flowgraph import (
     OperandKind,
 )
 from tests.native_preanalysis import make_native_key
+from tests.system.runtime.support.old_ida_api import hide_new_ida_functions
+
+
+@pytest.fixture(autouse=True)
+def _old_ida_functions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests fake the IDA functions that exist in every supported version."""
+    hide_new_ida_functions(monkeypatch)
 
 
 NATIVE_KEY = make_native_key()

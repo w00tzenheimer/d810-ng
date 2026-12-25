@@ -28,6 +28,7 @@ import ida_hexrays
 import idaapi
 import idc
 
+from d810.core import ida_compat
 from d810.evaluator.hexrays_microcode.sccp import SccpResult, SccpStatus, run_sccp_ex
 from d810.optimizers.microcode.flow.context import _flowgraph_from_live_mba
 
@@ -55,10 +56,10 @@ def get_func_ea(name: str) -> int:
 
 def gen_microcode_at_maturity(func_ea: int, maturity: int):
     """Generate microcode for *func_ea* at *maturity* (or None on failure)."""
-    func = idaapi.get_func(func_ea)
+    func = ida_compat.get_func(idaapi, func_ea)
     if func is None:
         return None
-    mbr = ida_hexrays.mba_ranges_t(func)
+    mbr = ida_compat.microcode_ranges(ida_hexrays, func)
     hf = ida_hexrays.hexrays_failure_t()
     return ida_hexrays.gen_microcode(
         mbr, hf, None, ida_hexrays.DECOMP_NO_WAIT, maturity

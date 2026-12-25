@@ -13,6 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from d810.core import ida_compat
 from d810.core.logging import getLogger
 from d810.core.native_preanalysis_key import NativePreanalysisKey
 from d810.core.semantic_route_oracle import RouteOracleRun
@@ -19416,7 +19417,7 @@ def prepare_rhad_generated_reference_templates(
     captured = 0
     for fragment in batch.template_fragments:
         target_ea = int(fragment.root_ea)
-        mba_ranges = ida_hexrays.mba_ranges_t()
+        mba_ranges = ida_compat.microcode_ranges(ida_hexrays)
         for start_ea, end_ea in (
             *fragment.owned_ranges,
             *fragment.boundary_ranges,

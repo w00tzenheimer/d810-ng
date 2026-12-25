@@ -10,6 +10,7 @@ The tests cover:
 """
 
 import pytest
+from d810.core import ida_compat
 
 
 @pytest.mark.ida_required
@@ -47,11 +48,11 @@ class TestDispatcherDetectionWithRealMicrocode:
         import ida_funcs
         import ida_hexrays
 
-        func = ida_funcs.get_func(func_ea)
+        func = ida_compat.get_func(ida_funcs, func_ea)
         if func is None:
             return None
 
-        mbr = ida_hexrays.mba_ranges_t(func)
+        mbr = ida_compat.microcode_ranges(ida_hexrays, func)
         hf = ida_hexrays.hexrays_failure_t()
         mba = ida_hexrays.gen_microcode(
             mbr, hf, None, ida_hexrays.DECOMP_NO_WAIT, maturity

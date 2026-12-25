@@ -11,6 +11,7 @@ import ida_ua
 import idaapi
 import idautils
 
+from d810.core import ida_compat
 from d810.analyses.control_flow.native_semantic_closure import (
     ClosureAbstentionReason,
     NativeEdge,
@@ -31,7 +32,7 @@ from tests.system.runtime.conftest import get_func_ea
 def _function(name: str) -> ida_funcs.func_t:
     entry_ea = int(get_func_ea(name))
     assert entry_ea != int(idaapi.BADADDR)
-    function = ida_funcs.get_func(entry_ea)
+    function = ida_compat.get_func(ida_funcs, entry_ea)
     assert function is not None
     return function
 
@@ -53,7 +54,9 @@ def _find_indirect_jump_ea(function: ida_funcs.func_t) -> int:
 def _find_conditional_flow_block(
     function: ida_funcs.func_t,
 ) -> tuple[int, int, int, int]:
-    for flow_block in ida_gdl.FlowChart(function):
+    for flow_block in ida_gdl.FlowChart(
+        ida_compat.get_func_pointer(ida_funcs, int(function.start_ea))
+    ):
         successors = tuple(int(successor.start_ea) for successor in flow_block.succs())
         if len(successors) != 2:
             continue
@@ -77,7 +80,7 @@ def _find_conditional_flow_block(
 
 def _find_function_with_call() -> tuple[ida_funcs.func_t, int]:
     for function_ea in idautils.Functions():
-        function = ida_funcs.get_func(int(function_ea))
+        function = ida_compat.get_func(ida_funcs, int(function_ea))
         if function is None:
             continue
         for ea in idautils.Heads(int(function.start_ea), int(function.end_ea)):
@@ -89,10 +92,12 @@ def _find_function_with_call() -> tuple[ida_funcs.func_t, int]:
 
 def _find_function_with_interior_call() -> tuple[ida_funcs.func_t, int]:
     for function_ea in idautils.Functions():
-        function = ida_funcs.get_func(int(function_ea))
+        function = ida_compat.get_func(ida_funcs, int(function_ea))
         if function is None:
             continue
-        for flow_block in ida_gdl.FlowChart(function):
+        for flow_block in ida_gdl.FlowChart(
+            ida_compat.get_func_pointer(ida_funcs, int(function.start_ea))
+        ):
             start_ea = int(flow_block.start_ea)
             end_ea = int(flow_block.end_ea)
             tail_ea = int(ida_bytes.prev_head(end_ea, start_ea))
@@ -105,7 +110,7 @@ def _find_function_with_interior_call() -> tuple[ida_funcs.func_t, int]:
 
 def _find_non_code_ea() -> int:
     for segment_ea in idautils.Segments():
-        segment = ida_segment.getseg(int(segment_ea))
+        segment = ida_compat.get_segment(ida_segment, int(segment_ea))
         assert segment is not None
         for ea in idautils.Heads(int(segment.start_ea), int(segment.end_ea)):
             if not ida_bytes.is_code(ida_bytes.get_full_flags(int(ea))):
@@ -116,7 +121,9 @@ def _find_non_code_ea() -> int:
 def _find_flowchart_with_interior_cut(
     function: ida_funcs.func_t,
 ) -> tuple[int, int, int, int]:
-    for flow_block in ida_gdl.FlowChart(function):
+    for flow_block in ida_gdl.FlowChart(
+        ida_compat.get_func_pointer(ida_funcs, int(function.start_ea))
+    ):
         start_ea = int(flow_block.start_ea)
         end_ea = int(flow_block.end_ea)
         instruction_eas = tuple(

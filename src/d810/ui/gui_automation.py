@@ -7,6 +7,7 @@ import datetime
 import sys
 import time
 
+from d810.core import ida_compat
 from d810.core import typing
 from d810.ui.gui_automation_logic import (
     GuiAutomationRequest,
@@ -66,7 +67,7 @@ class _IDAFunctionResolver:
 
         if candidate == self._badaddr:
             return None
-        function = self._ida_funcs.get_func(candidate)
+        function = ida_compat.get_func(self._ida_funcs, candidate)
         if function is None:
             return None
         function_ea = int(function.start_ea)

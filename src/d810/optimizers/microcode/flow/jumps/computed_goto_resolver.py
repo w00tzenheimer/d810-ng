@@ -19,6 +19,7 @@ import ida_funcs  # type: ignore[import-untyped]
 import ida_hexrays  # type: ignore[import-untyped]
 import idaapi  # type: ignore[import-untyped]
 
+from d810.core import ida_compat
 from d810.core.typing import Callable, Mapping, NamedTuple, Sequence
 
 from d810.backends.emulation.common import CorridorEventKind
@@ -652,11 +653,9 @@ class NativeStackCapacityWitnessRecord:
 def _function_chunk_inventory(function: object) -> tuple[tuple[int, int], ...]:
     """Snapshot every function chunk as immutable address intervals."""
     import ida_funcs  # type: ignore[import-untyped]
+    import ida_range  # type: ignore[import-untyped]
 
-    return tuple(
-        (int(chunk.start_ea), int(chunk.end_ea))
-        for chunk in ida_funcs.func_tail_iterator_t(function)
-    )
+    return tuple(ida_compat.func_chunks(ida_range, ida_funcs, function))
 
 
 def _instruction_is_stack_neutral_capacity_corridor(instruction: object) -> bool:
@@ -711,10 +710,14 @@ def _select_native_stack_capacity_corridor(
             return None
         if end_ea >= main_end_ea:
             break
-        original_start_spd = int(ida_frame.get_spd(function, int(current_ea)))
-        original_start_delta = int(ida_frame.get_sp_delta(function, int(current_ea)))
-        original_end_spd = int(ida_frame.get_spd(function, end_ea))
-        original_end_delta = int(ida_frame.get_sp_delta(function, end_ea))
+        original_start_spd = int(
+            ida_compat.get_spd(ida_frame, function, int(current_ea))
+        )
+        original_start_delta = int(
+            ida_compat.get_sp_delta(ida_frame, function, int(current_ea))
+        )
+        original_end_spd = int(ida_compat.get_spd(ida_frame, function, end_ea))
+        original_end_delta = int(ida_compat.get_sp_delta(ida_frame, function, end_ea))
         if (
             original_start_spd == int(canonical_spd)
             and original_end_spd == int(canonical_spd)
@@ -869,18 +872,22 @@ def _restore_native_stack_capacity_witness(
         if not write_attempted:
             continue
         try:
-            observed_delta = int(ida_frame.get_sp_delta(function, native_ea))
+            observed_delta = int(
+                ida_compat.get_sp_delta(ida_frame, function, native_ea)
+            )
             point_changed = observed_delta != original_delta
-            if (installed or point_changed) and not ida_frame.del_stkpnt(
-                function, native_ea
+            if (installed or point_changed) and not ida_compat.del_stkpnt(
+                ida_frame, function, native_ea
             ):
                 failures.append(f"delete_point@0x{native_ea:X}")
         except Exception as error:
             failures.append(f"delete_point@0x{native_ea:X}:{error}")
     for native_ea, original_spd, original_delta, _write_attempted in reversed(points):
         try:
-            restored_spd = int(ida_frame.get_spd(function, native_ea))
-            restored_delta = int(ida_frame.get_sp_delta(function, native_ea))
+            restored_spd = int(ida_compat.get_spd(ida_frame, function, native_ea))
+            restored_delta = int(
+                ida_compat.get_sp_delta(ida_frame, function, native_ea)
+            )
             if restored_spd != original_spd or restored_delta != original_delta:
                 failures.append(
                     f"verify_point@0x{native_ea:X}:"
@@ -978,7 +985,7 @@ def acquire_detached_call_stack_capacity_witness(
     raw_call_points = detached_preopt_call_stack_points(function_ea)
     if not raw_call_points:
         return None
-    function = ida_funcs.get_func(function_ea)
+    function = ida_compat.get_func(ida_funcs, function_ea)
     if function is None:
         return None
     try:
@@ -999,8 +1006,8 @@ def acquire_detached_call_stack_capacity_witness(
     candidates: list[dict[str, int | None]] = []
     rejection: dict[str, object] | None = None
     for native_ea, route_call_delta in portable_points:
-        original_spd = int(ida_frame.get_spd(function, native_ea))
-        original_delta = int(ida_frame.get_sp_delta(function, native_ea))
+        original_spd = int(ida_compat.get_spd(ida_frame, function, native_ea))
+        original_delta = int(ida_compat.get_sp_delta(ida_frame, function, native_ea))
         projected_spd = project_detached_call_stack_point(
             native_spd=original_spd,
             canonical_spd=canonical_spd,
@@ -1086,7 +1093,8 @@ def acquire_detached_call_stack_capacity_witness(
     installed = False
     try:
         start_write_attempted = True
-        if not ida_frame.set_auto_spd(
+        if not ida_compat.set_auto_spd(
+            ida_frame,
             function,
             start_ea,
             int(record.projected_spd),
@@ -1105,17 +1113,20 @@ def acquire_detached_call_stack_capacity_witness(
             portable_points=_portable_stack_points_payload(portable_points),
         )
         end_write_attempted = True
-        if not ida_frame.set_auto_spd(
+        if not ida_compat.set_auto_spd(
+            ida_frame,
             function,
             end_ea,
             int(record.original_end_spd),
         ):
             raise RuntimeError(f"capacity-exit set_auto_spd failed at 0x{end_ea:X}")
         installed = True
-        observed_start_spd = int(ida_frame.get_spd(function, start_ea))
-        observed_start_delta = int(ida_frame.get_sp_delta(function, start_ea))
-        observed_end_spd = int(ida_frame.get_spd(function, end_ea))
-        observed_end_delta = int(ida_frame.get_sp_delta(function, end_ea))
+        observed_start_spd = int(ida_compat.get_spd(ida_frame, function, start_ea))
+        observed_start_delta = int(
+            ida_compat.get_sp_delta(ida_frame, function, start_ea)
+        )
+        observed_end_spd = int(ida_compat.get_spd(ida_frame, function, end_ea))
+        observed_end_delta = int(ida_compat.get_sp_delta(ida_frame, function, end_ea))
         expected_start_delta = int(record.projected_spd) - int(
             record.original_start_spd
         )
@@ -1216,7 +1227,7 @@ def _text_segment(func_ea: int) -> tuple[int, int, bytes] | None:
     import ida_bytes  # type: ignore[import-untyped]
     import ida_segment  # type: ignore[import-untyped]
 
-    seg = ida_segment.getseg(int(func_ea))
+    seg = ida_compat.get_segment(ida_segment, int(func_ea))
     if seg is None:
         return None
     start, end = int(seg.start_ea), int(seg.end_ea)
@@ -1233,7 +1244,7 @@ def _other_segment_bytes(text_start: int) -> dict[int, bytes]:
 
     out: dict[int, bytes] = {}
     for i in range(ida_segment.get_segm_qty()):
-        seg = ida_segment.getnseg(i)
+        seg = ida_compat.get_segment_by_num(ida_segment, i)
         if seg is None or int(seg.start_ea) == int(text_start):
             continue
         data = ida_bytes.get_bytes(seg.start_ea, seg.end_ea - seg.start_ea)
@@ -6683,7 +6694,7 @@ def _native_equality_state_rows(
     import ida_funcs  # type: ignore[import-untyped]
 
     rows: set[_NativeEqualityRow] = set()
-    func = ida_funcs.get_func(int(function_ea))
+    func = ida_compat.get_func(ida_funcs, int(function_ea))
     default_end = int(func.end_ea) if func is not None else int(function_ea) + 1
     end_ea = max(default_end, int(envelope_end_ea or default_end))
     text = _text_segment(int(function_ea))
@@ -9348,7 +9359,7 @@ def _has_unresolved_computed_goto(function_ea: int) -> bool:
     import ida_xref  # type: ignore[import-untyped]
     import idaapi  # type: ignore[import-untyped]
 
-    func = ida_funcs.get_func(int(function_ea))
+    func = ida_compat.get_func(ida_funcs, int(function_ea))
     if func is None:
         return False
     badaddr = int(getattr(idaapi, "BADADDR", -1))
@@ -9527,7 +9538,7 @@ def capture_detached_route_callinfo_templates(
                 entry_range,
                 *(row for row in normalized_ranges if row != entry_range),
             )
-            ranges = ida_hexrays.mba_ranges_t()
+            ranges = ida_compat.microcode_ranges(ida_hexrays)
             for start_ea, end_ea in ordered_ranges:
                 ranges.ranges.push_back(idaapi.range_t(int(start_ea), int(end_ea)))
             failure = ida_hexrays.hexrays_failure_t()
@@ -9781,7 +9792,7 @@ def prepare_requested_detached_call_companions(
                     )
                 )
                 continue
-            ranges = ida_hexrays.mba_ranges_t()
+            ranges = ida_compat.microcode_ranges(ida_hexrays)
             for calls_start_ea, calls_end_ea in calls_native_ranges:
                 ranges.ranges.push_back(
                     idaapi.range_t(
@@ -10007,7 +10018,7 @@ def _capture_terminal_return_carrier_requests(
         source_end_ea = _block_end(int(request.source_handler_ea))
         if int(source_end_ea) <= int(request.source_handler_ea):
             continue
-        ranges = ida_hexrays.mba_ranges_t()
+        ranges = ida_compat.microcode_ranges(ida_hexrays)
         ranges.ranges.push_back(
             idaapi.range_t(
                 int(request.source_handler_ea),
@@ -10466,7 +10477,7 @@ def _plan_frontend_normalization_union_source(
             tuple(hex(ea) for ea in sorted(plan_targets_by_source)),
         )
         return None
-    function = ida_funcs.get_func(key)
+    function = ida_compat.get_func(ida_funcs, key)
     if function is None:
         logger.info(
             "frontend normalization source abstained: func=0x%X "
@@ -10743,7 +10754,7 @@ def _capture_prepatch_preopt_union_source(
             for start_ea, end_ea in generation_ranges
         ),
     )
-    ranges = ida_hexrays.mba_ranges_t()
+    ranges = ida_compat.microcode_ranges(ida_hexrays)
     for start_ea, end_ea in generation_ranges:
         ranges.ranges.push_back(idaapi.range_t(start_ea, end_ea))
     failure = ida_hexrays.hexrays_failure_t()
@@ -12108,7 +12119,7 @@ def prepare_preopt_union_closure(
         if region.primary_seed_ea is None or not region.native_ranges:
             return _preopt_union_abstention(key, "no_missing_union_seed")
 
-    function = ida_funcs.get_func(key)
+    function = ida_compat.get_func(ida_funcs, key)
     if function is None:
         return _preopt_union_abstention(key, "function_not_found")
     resolver_targets_by_source = _resolver_targets_by_source(transfers)
@@ -12337,7 +12348,7 @@ def prepare_preopt_union_closure(
     )
 
     def generate(maturity: int):
-        ranges = ida_hexrays.mba_ranges_t()
+        ranges = ida_compat.microcode_ranges(ida_hexrays)
         for start_ea, end_ea in generation_ranges:
             ranges.ranges.push_back(idaapi.range_t(int(start_ea), int(end_ea)))
         failure = ida_hexrays.hexrays_failure_t()
@@ -12681,6 +12692,7 @@ def _first_x86_fastcall_register_accesses(
     callee_ea: int,
 ) -> tuple[str | None, str | None]:
     """Return the first CX/DX access kinds in the native callee fragment."""
+    import ida_funcs  # type: ignore[import-untyped]
     import ida_idp  # type: ignore[import-untyped]
     import ida_ua  # type: ignore[import-untyped]
     import idautils  # type: ignore[import-untyped]
@@ -12688,7 +12700,7 @@ def _first_x86_fastcall_register_accesses(
     families = ({"cx", "ecx"}, {"dx", "edx"})
     first: list[str | None] = [None, None]
     register_names = ida_idp.ph_get_regnames()
-    for ea in idautils.FuncItems(int(callee_ea)):
+    for ea in ida_compat.func_items(idautils, ida_funcs, int(callee_ea)):
         instruction = ida_ua.insn_t()
         if ida_ua.decode_insn(instruction, int(ea)) <= 0:
             continue
@@ -13007,7 +13019,7 @@ def _on_build_callinfo(
         and guessed_type.get_func_details(guessed_details)
         else None
     )
-    callee = ida_funcs.get_func(callee_ea)
+    callee = ida_compat.get_func(ida_funcs, callee_ea)
     callee_argsize = int(callee.argsize) if callee is not None else None
     first_accesses = _first_x86_fastcall_register_accesses(callee_ea)
     if not _zero_arg_call_type_is_proven(

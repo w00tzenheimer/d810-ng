@@ -32,6 +32,7 @@ import ida_name
 import ida_ua
 import idc
 
+from d810.core import ida_compat
 from d810.testing.runner import get_func_ea, run_deobfuscation_test
 from tests.system.cases.libobfuscated_comprehensive import (
     EXCEPTION_PATH_CASES,
@@ -152,14 +153,18 @@ def _restore_manual_x64_frame_shape(function: ida_funcs.func_t) -> None:
     # that object does not recreate those members, and Hex-Rays rejects it as
     # MERR_BADFRAME.  This is a disposable fixture IDB, so rebuild the frame
     # from the decoded canonical prologue instead of preserving stale members.
-    if function.get_frame_object() is not None:
-        assert ida_frame.del_frame(function)
-    assert ida_frame.add_frame(
-        function,
-        local_size,
-        saved_register_size,
-        int(function.argsize),
+    start_ea = int(function.start_ea)
+    pointer = ida_compat.get_func_pointer(ida_funcs, start_ea)
+    by_address = hasattr(ida_frame, "add_frame_ea")
+    delete, add, owner = (
+        (ida_frame.del_frame_ea, ida_frame.add_frame_ea, start_ea)
+        if by_address
+        else (ida_frame.del_frame, ida_frame.add_frame, pointer)
     )
+    if pointer.get_frame_object() is not None:
+        assert delete(owner)
+    assert add(owner, local_size, saved_register_size, int(function.argsize))
+    function = ida_compat.get_func(ida_funcs, start_ea)
     assert int(function.frsize) == local_size
     assert int(function.frregs) == saved_register_size
 
@@ -181,7 +186,7 @@ def _materialize_exact_masm_code_extent(function: str) -> None:
         assign_canonical_name = True
     assert start != idaapi.BADADDR, function
     end = int(start) + int(size)
-    materialized = ida_funcs.get_func(int(start))
+    materialized = ida_compat.get_func(ida_funcs, int(start))
     if materialized is not None:
         assert int(materialized.start_ea) == int(start)
 
@@ -219,12 +224,14 @@ def _materialize_exact_masm_code_extent(function: str) -> None:
             f"0x{int(start):X}-0x{end:X}"
         )
         idaapi.auto_wait()
-        materialized = ida_funcs.get_func(int(start))
+        materialized = ida_compat.get_func(ida_funcs, int(start))
         assert materialized is not None, function
 
     function_end = int(materialized.end_ea)
     if function_end < end:
-        assert ida_funcs.append_func_tail(materialized, function_end, end), (
+        assert ida_compat.append_func_tail(
+            ida_funcs, materialized, function_end, end
+        ), (
             f"could not append the measured linked tail for {function}: "
             f"0x{function_end:X}-0x{end:X}"
         )
@@ -277,10 +284,13 @@ def _assert_hash_bound_route_certification(
         function_ea=function_ea,
         diagnostics_db=diagnostics_db,
     )
-    native_function = ida_funcs.get_func(function_ea)
+    native_function = ida_compat.get_func(ida_funcs, function_ea)
     assert native_function is not None and native_function.start_ea == function_ea
     native_blocks = tuple(
-        (block.start_ea, block.end_ea) for block in ida_gdl.FlowChart(native_function)
+        (block.start_ea, block.end_ea)
+        for block in ida_gdl.FlowChart(
+            ida_compat.get_func_pointer(ida_funcs, int(native_function.start_ea))
+        )
     )
     native_target_blocks = {}
     for transition in (*reference.transitions, *recovered.transitions):

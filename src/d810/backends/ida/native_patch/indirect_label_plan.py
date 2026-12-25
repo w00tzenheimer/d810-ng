@@ -15,6 +15,7 @@ import json
 from dataclasses import dataclass
 from collections.abc import Callable
 
+from d810.core import ida_compat
 from d810.backends.ida.native_patch.capture import (
     IdaLiveDatabaseReader,
     capture_range_evidence,
@@ -58,7 +59,6 @@ __all__ = [
     "IndirectLabelPlanRequest",
     "build_indirect_label_metadata_plan",
 ]
-
 
 
 @dataclass(frozen=True, slots=True)
@@ -902,7 +902,7 @@ def build_indirect_label_metadata_plan(
     import ida_funcs
 
     requires_tail = any(
-        (owner := ida_funcs.get_func(int(target_ea))) is None
+        (owner := ida_compat.get_func(ida_funcs, int(target_ea))) is None
         or int(owner.start_ea) != int(request.function_ea)
         for target_ea in request.target_eas
     )

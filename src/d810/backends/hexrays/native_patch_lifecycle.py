@@ -46,6 +46,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from d810.core import ida_compat
 from d810.core.typing import Protocol, runtime_checkable
 
 __all__ = [
@@ -180,7 +181,7 @@ class IdaCallerDiscovery:
                 continue
             if not (insn.get_canon_feature() & idaapi.CF_CALL):
                 continue
-            caller_func = ida_funcs.get_func(ref_ea)
+            caller_func = ida_compat.get_func(ida_funcs, ref_ea)
             if caller_func is None or caller_func.start_ea == function_ea:
                 continue
             callers.add(int(caller_func.start_ea))

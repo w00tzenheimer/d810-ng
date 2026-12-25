@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 
+from d810.core import ida_compat
 from d810.core import typing
 
 from d810.core.logging import getLogger
@@ -64,8 +65,9 @@ class DeobfuscateThisFunction(D810ActionHandler):
         if not callable(create):
             return None
         fingerprint = None
-        get_func = getattr(idaapi_shim, "get_func", None)
-        func = get_func(func_ea) if callable(get_func) else None
+        func = None
+        if callable(getattr(idaapi_shim, "get_func", None)):
+            func = ida_compat.get_func(idaapi_shim, func_ea)
         if func is not None:
             from d810.ui.workbench_comparison import (
                 compute_ida_function_fingerprint,

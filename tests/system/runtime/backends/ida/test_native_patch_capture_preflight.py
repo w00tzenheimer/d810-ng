@@ -27,6 +27,7 @@ ida_funcs = pytest.importorskip("ida_funcs")
 ida_ida = pytest.importorskip("ida_ida")
 idaapi = pytest.importorskip("idaapi")
 
+from d810.core import ida_compat
 from d810.backends.ida.native_patch.capture import (  # noqa: E402
     CaptureAbstentionReason,
     IdaLiveDatabaseReader,
@@ -68,7 +69,7 @@ def _target_ea() -> int:
     ea = idaapi.get_name_ea(idaapi.BADADDR, TARGET)
     if ea == idaapi.BADADDR:
         pytest.skip(f"{TARGET} not in fixture")
-    return ida_funcs.get_func(ea).start_ea
+    return ida_compat.get_func(ida_funcs, ea).start_ea
 
 
 def _first_encodable_branch(function_ea: int):
@@ -95,10 +96,10 @@ def _read_only_state_contract(function_ea: int, source_ea: int, target_ea: int):
     contract only lets it exercise capture/lowering/preflight against a live
     branch while ``MutationWitness`` proves that boundary remains read-only.
     """
-    function = ida_funcs.get_func(function_ea)
+    function = ida_compat.get_func(ida_funcs, function_ea)
     assert function is not None
-    source_spd = int(ida_frame.get_spd(function, source_ea))
-    target_spd = int(ida_frame.get_spd(function, target_ea))
+    source_spd = int(ida_compat.get_spd(ida_frame, function, source_ea))
+    target_spd = int(ida_compat.get_spd(ida_frame, function, target_ea))
     contract = EdgeStateContract(
         source_stack_delta=source_spd,
         target_stack_delta=target_spd,
@@ -151,7 +152,7 @@ def _build_operation(function_ea: int):
 
 
 def _build_plan(function_ea: int, operation) -> NativePatchPlan:
-    func = ida_funcs.get_func(function_ea)
+    func = ida_compat.get_func(ida_funcs, function_ea)
     return NativePatchPlan(
         plan_id="system-test-plan",
         schema_version=1,

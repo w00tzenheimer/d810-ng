@@ -24,6 +24,7 @@ idaapi = pytest.importorskip("idaapi")
 idautils = pytest.importorskip("idautils")
 idc = pytest.importorskip("idc")
 
+from d810.core import ida_compat
 from d810.backends.ida.idb_preparation.patch_ledger import IdaPatchLedger  # noqa: E402
 from d810.backends.ida.type_serialization import capture_serialized_tinfo  # noqa: E402
 from d810.capabilities.idb_preparation import PreparationState  # noqa: E402
@@ -61,7 +62,7 @@ def _function_bytes(function_ea: int) -> tuple[tuple[int, bytes], ...]:
 
 
 def _flowchart(function_ea: int) -> tuple[tuple[int, int, tuple[int, ...]], ...]:
-    function = ida_funcs.get_func(function_ea)
+    function = ida_compat.get_func(ida_funcs, function_ea)
     assert function is not None
     return tuple(
         sorted(
@@ -70,7 +71,9 @@ def _flowchart(function_ea: int) -> tuple[tuple[int, int, tuple[int, ...]], ...]
                 int(block.end_ea),
                 tuple(sorted(int(successor.start_ea) for successor in block.succs())),
             )
-            for block in ida_gdl.FlowChart(function)
+            for block in ida_gdl.FlowChart(
+                ida_compat.get_func_pointer(ida_funcs, int(function.start_ea))
+            )
         )
     )
 
@@ -96,7 +99,7 @@ def _type_fingerprint(function_ea: int) -> tuple[object, ...]:
 def _first_conditional_ea(function_ea: int) -> int:
     return next(
         int(ea)
-        for ea in idautils.FuncItems(function_ea)
+        for ea in ida_compat.func_items(idautils, ida_funcs, function_ea)
         if idc.print_insn_mnem(int(ea)).lower() in {"jz", "je"}
     )
 

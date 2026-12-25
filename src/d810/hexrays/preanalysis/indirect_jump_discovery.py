@@ -26,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from d810.core import ida_compat
 from d810.core.logging import getLogger
 
 logger = getLogger("d810.hexrays.preanalysis.indirect_jump_discovery")
@@ -167,7 +168,7 @@ def _func_bounds(function_ea: int) -> tuple[int, int] | None:
     try:
         import ida_funcs  # type: ignore[import-untyped]
 
-        func = ida_funcs.get_func(int(function_ea))
+        func = ida_compat.get_func(ida_funcs, int(function_ea))
         if func is None:
             return None
         return int(func.start_ea), int(func.end_ea)
@@ -185,8 +186,8 @@ def _function_target_window(
         import ida_funcs  # type: ignore[import-untyped]
         import ida_segment  # type: ignore[import-untyped]
 
-        segment = ida_segment.getseg(int(func_start))
-        next_function = ida_funcs.get_next_func(int(func_start))
+        segment = ida_compat.get_segment(ida_segment, int(func_start))
+        next_function = ida_compat.get_next_func(ida_funcs, int(func_start))
         if segment is None or next_function is None:
             return None, None, None, False
         segment_start = int(segment.start_ea)

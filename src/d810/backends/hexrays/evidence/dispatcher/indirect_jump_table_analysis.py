@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from d810.core import ida_compat
 from d810.core.logging import getLogger
 from d810.hexrays.mutation.ir_translator import lift
 from d810.analyses.control_flow.dispatcher_resolution import StateDispatcherMap
@@ -21,7 +22,6 @@ from d810.hexrays.preanalysis.indirect_jump_discovery import (
     discover_indirect_jump_table,
 )
 logger = getLogger("d810.optimizers.indirect_jump_table")
-
 
 
 def _parse_int(value: object, *, default: int | None = None) -> int | None:
@@ -134,7 +134,7 @@ def _config_table_targets_in_function(
         import ida_bytes  # type: ignore[import-untyped]
         import ida_funcs  # type: ignore[import-untyped]
 
-        func = ida_funcs.get_func(int(getattr(mba, "entry_ea", 0) or 0))
+        func = ida_compat.get_func(ida_funcs, int(getattr(mba, "entry_ea", 0) or 0))
         if func is None:
             return False
         first = int(ida_bytes.get_qword(int(table_address)))

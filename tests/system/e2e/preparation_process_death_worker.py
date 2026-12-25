@@ -16,6 +16,7 @@ import ida_funcs
 import ida_loader
 import idaapi
 
+from d810.core import ida_compat
 from d810.backends.ida.idb_preparation.gateway import (
     IdaPreparationByteWriter,
     IdbPreparationGateway,
@@ -44,9 +45,9 @@ class _UnusedRunner:
 
 class _Reanalyzer:
     def reanalyze_function(self, function_ea: int) -> None:
-        function = ida_funcs.get_func(function_ea)
+        function = ida_compat.get_func(ida_funcs, function_ea)
         if function is not None:
-            ida_funcs.reanalyze_function(function)
+            ida_compat.reanalyze_function(ida_funcs, function)
 
     def auto_wait(self) -> None:
         ida_auto.auto_wait()
@@ -68,7 +69,7 @@ class _NoDecompiler:
 
 
 def _owner(ea: int) -> int | None:
-    function = ida_funcs.get_func(ea)
+    function = ida_compat.get_func(ida_funcs, ea)
     return None if function is None else int(function.start_ea)
 
 

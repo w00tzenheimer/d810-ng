@@ -11,6 +11,7 @@ import ida_ua
 import idaapi
 from dataclasses import dataclass
 
+from d810.core import ida_compat
 from d810.analyses.control_flow.call_abi import (
     StackCallAbiEvidence,
     StackCallAbiProof,
@@ -155,11 +156,11 @@ def collect_three_argument_callee_purged_evidence(
 
 def native_call_stack_deficit(block: object, call_ea: int) -> int | None:
     """Return bytes below the function's canonical frame at ``call_ea``."""
-    function = ida_funcs.get_func(int(call_ea))
+    function = ida_compat.get_func(ida_funcs, int(call_ea))
     if function is None:
         return None
     try:
-        stack_pointer_delta = int(ida_frame.get_spd(function, int(call_ea)))
+        stack_pointer_delta = int(ida_compat.get_spd(ida_frame, function, int(call_ea)))
     except Exception:
         return None
     canonical_delta = -(int(block.mba.frsize) + int(block.mba.frregs))

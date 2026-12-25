@@ -5,6 +5,7 @@ and live in the ``d810.hexrays`` layer so that both ``d810.hexrays.expr`` and
 ``d810.optimizers`` can use them without creating circular dependencies.
 """
 
+import idaapi
 from idaapi import (
     SEGPERM_READ,
     SEGPERM_WRITE,
@@ -13,13 +14,12 @@ from idaapi import (
     get_byte,
     get_dword,
     get_qword,
-    getseg,
     get_word,
     is_loaded,
-    segment_t,
     xrefblk_t,
 )
 
+from d810.core import ida_compat
 from d810.hexrays.decompiler import (
     ALL_DECOMPILERS as ALL_DECOMPILERS,
     decompiler_for_current_arch as decompiler_for_current_arch,
@@ -61,7 +61,7 @@ def segment_is_read_only(addr: int) -> bool:
     Returns True if segment has READ but not WRITE permission.
     This is a fast check based on IDA's segment metadata.
     """
-    s: segment_t = getseg(addr)
+    s = ida_compat.get_segment(idaapi, addr)
     if s is None:
         return False
     return (s.perm & SEGPERM_READ) != 0 and (s.perm & SEGPERM_WRITE) == 0

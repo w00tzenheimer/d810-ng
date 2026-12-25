@@ -10,6 +10,7 @@ import os
 import re
 from contextlib import contextmanager
 
+from d810.core import ida_compat
 from d810.core import typing
 from d810.core.config import DEFAULT_IDA_USER_DIR
 from d810.core.logging import getLogger
@@ -250,7 +251,7 @@ def _get_current_func_ea(
 
     # Fall back to disassembly view
     ea = idaapi_shim.get_screen_ea()
-    func = idaapi_shim.get_func(ea)
+    func = ida_compat.get_func(idaapi_shim, ea)
     if func is not None:
         return func.start_ea
 
@@ -342,7 +343,7 @@ def _extract_global_symbol_names_from_ida(
 
         # Only keep data/global symbols; skip functions.
         try:
-            if idaapi_shim.get_func(ea) is not None:
+            if ida_compat.get_func(idaapi_shim, ea) is not None:
                 continue
         except Exception:
             pass
@@ -919,7 +920,7 @@ class ExportFunctionToC(D810ActionHandler):
         widget_type = idaapi_shim.get_widget_type(ctx.widget)
         if widget_type == idaapi_shim.BWN_DISASM:
             ea = idaapi_shim.get_screen_ea()
-            func = idaapi_shim.get_func(ea)
+            func = ida_compat.get_func(idaapi_shim, ea)
             return func is not None
 
         return False

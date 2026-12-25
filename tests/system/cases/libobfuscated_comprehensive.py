@@ -255,12 +255,10 @@ MANUALLY_OBFUSCATED_CASES = [
         function="test_neg",
         description="Negation pattern: ~x + 1 => -x (two's complement)",
         project="default_instruction_only.json",
-        # IDA can print equivalent post-rule forms here; assert the rewrite
-        # when the compiler leaves it visible, without failing regenerated
-        # fixtures where IDA already presents the canonical negation.
-        check_stats=True,
-        expected_rules=["Neg_HackersDelightRule_1"],
-        must_change=False,  # IDA may already have simplified
+        # IDA already prints `-a1` without D810, so no rule has anything to do.
+        # Check that D810 keeps it.
+        deobfuscated_contains=["-a1", "-(a1 + 5)"],
+        must_change=False,
     ),
     DeobfuscationCase(
         function="test_mba_guessing",

@@ -57,6 +57,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from d810.core import ida_compat
 from d810.backends.ida.type_serialization import capture_serialized_tinfo
 from d810.core.typing import Protocol, runtime_checkable
 from d810.transforms.native_patch_lowering import NativeEdgeCaptureEvidence
@@ -308,21 +309,17 @@ class IdaLiveDatabaseReader:
 
     def read_function_ownership(self, ea: int) -> NativeFunctionOwnership | None:
         import ida_funcs
+        import ida_range
         import ida_xref
 
-        func = ida_funcs.get_func(ea)
+        func = ida_compat.get_func(ida_funcs, ea)
         if func is None:
             return None
 
-        chunk_ranges: list[NativeAddressRange] = []
-        tail_iterator = ida_funcs.func_tail_iterator_t(func)
-        ok = tail_iterator.main()
-        while ok:
-            chunk = tail_iterator.chunk()
-            chunk_ranges.append(
-                NativeAddressRange(int(chunk.start_ea), int(chunk.end_ea))
-            )
-            ok = tail_iterator.next()
+        chunk_ranges = [
+            NativeAddressRange(start_ea, end_ea)
+            for start_ea, end_ea in ida_compat.func_chunks(ida_range, ida_funcs, func)
+        ]
         if not chunk_ranges:
             chunk_ranges = [NativeAddressRange(int(func.start_ea), int(func.end_ea))]
 

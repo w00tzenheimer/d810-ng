@@ -6,6 +6,7 @@ from contextlib import nullcontext
 import ida_hexrays
 import idaapi
 
+from d810.core import ida_compat
 from d810.core import getLogger
 from d810.core.logging import suppress_loggers
 from d810.core.typing import TYPE_CHECKING
@@ -863,7 +864,7 @@ class MopTracker(object):
                 continue
 
             addr = mop.g
-            seg = idaapi.getseg(addr)
+            seg = ida_compat.get_segment(idaapi, addr)
             if seg is None:
                 still_unresolved.append(mop)
                 continue

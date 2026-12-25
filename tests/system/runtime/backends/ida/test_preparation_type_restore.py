@@ -11,6 +11,7 @@ ida_name = pytest.importorskip("ida_name")
 ida_typeinf = pytest.importorskip("ida_typeinf")
 idaapi = pytest.importorskip("idaapi")
 
+from d810.core import ida_compat
 from d810.backends.hexrays.global_const_annotation import (  # noqa: E402
     referenced_global_items,
 )
@@ -62,7 +63,7 @@ class _NoDecompiler:
 
 
 def _owner(ea: int) -> int | None:
-    function = ida_funcs.get_func(ea)
+    function = ida_compat.get_func(ida_funcs, ea)
     return None if function is None else int(function.start_ea)
 
 

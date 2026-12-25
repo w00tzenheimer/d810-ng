@@ -35,6 +35,7 @@ idaapi = pytest.importorskip("idaapi")
 idautils = pytest.importorskip("idautils")
 idc = pytest.importorskip("idc")
 
+from d810.core import ida_compat
 from d810.backends.hexrays.native_patch_lifecycle import (  # noqa: E402
     IdaCallerDiscovery,
     IdaCfuncCacheInvalidator,
@@ -163,8 +164,11 @@ def _current_database_identity() -> str:
 
 
 def _flowchart_signature(function_ea: int) -> tuple:
-    func = ida_funcs.get_func(function_ea)
-    chart = ida_gdl.FlowChart(func, flags=ida_gdl.FC_PREDS)
+    func = ida_compat.get_func(ida_funcs, function_ea)
+    chart = ida_gdl.FlowChart(
+        ida_compat.get_func_pointer(ida_funcs, int(func.start_ea)),
+        flags=ida_gdl.FC_PREDS,
+    )
     edges = []
     for block in chart:
         succs = tuple(sorted(int(s.start_ea) for s in block.succs()))
@@ -284,7 +288,7 @@ class TestGatewayApplyRestore:
         self, copy_of_idb, tmp_path
     ) -> None:
         function_ea, initial_plan = _build_proven_plan()
-        func = ida_funcs.get_func(function_ea)
+        func = ida_compat.get_func(ida_funcs, function_ea)
         assert func is not None
         heads = tuple(
             int(ea)
@@ -296,9 +300,9 @@ class TestGatewayApplyRestore:
             pytest.skip("proven edge leaves no room to construct a tail")
         entry_end_ea, tail_start_ea, tail_end_ea = heads[-2], heads[-1], int(func.end_ea)
         assert ida_funcs.set_func_end(function_ea, entry_end_ea)
-        func = ida_funcs.get_func(function_ea)
+        func = ida_compat.get_func(ida_funcs, function_ea)
         assert func is not None
-        assert ida_funcs.append_func_tail(func, tail_start_ea, tail_end_ea)
+        assert ida_compat.append_func_tail(ida_funcs, func, tail_start_ea, tail_end_ea)
 
         operation = _build_operation(function_ea, None)
         plan = _build_plan(function_ea, operation)
@@ -311,9 +315,9 @@ class TestGatewayApplyRestore:
             receipt = gateway.apply(plan)
             assert receipt.ok, receipt.rejection_reasons
 
-            func = ida_funcs.get_func(function_ea)
+            func = ida_compat.get_func(ida_funcs, function_ea)
             assert func is not None
-            if not ida_funcs.remove_func_tail(func, tail_start_ea):
+            if not ida_compat.remove_func_tail(ida_funcs, func, tail_start_ea):
                 restored = gateway.restore(receipt.transaction_id)
                 assert restored.ok, restored.failure_reason
                 pytest.skip(

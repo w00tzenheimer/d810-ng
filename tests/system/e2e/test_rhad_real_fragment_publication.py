@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import pytest
+from d810.core import ida_compat
 
 idapro = pytest.importorskip("idapro")
 
@@ -151,7 +152,7 @@ def _generate_fragment_mba():
     import ida_hexrays
     import idaapi
 
-    ranges = ida_hexrays.mba_ranges_t()
+    ranges = ida_compat.microcode_ranges(ida_hexrays)
     for start_ea, end_ea in _FRAGMENT_RANGES:
         ranges.ranges.push_back(idaapi.range_t(start_ea, end_ea))
     failure = ida_hexrays.hexrays_failure_t()

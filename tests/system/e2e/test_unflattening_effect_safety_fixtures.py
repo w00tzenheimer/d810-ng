@@ -39,6 +39,7 @@ from tests.system.e2e.unflattening_effect_safety_oracle import (
     session_scoped_rows,
     select_committed_authority_phase_payloads,
 )
+from d810.core import ida_compat
 
 
 ROOT = Path(__file__).parents[3]
@@ -108,13 +109,13 @@ def _resolve_fixture_ea(function: str) -> int:
     # the function explicitly for this fixture before asking Hex-Rays for its
     # boundary; this is equivalent to the source IDB's existing function mark.
     end_ea = int(ea) + TARGET_SIZES[function]
-    materialized = ida_funcs.get_func(int(ea))
+    materialized = ida_compat.get_func(ida_funcs, int(ea))
     if materialized is None:
         assert ida_funcs.add_func(int(ea), end_ea), (
             f"could not materialize fixture function 0x{ea:x}-0x{end_ea:x}"
         )
         idaapi.auto_wait()
-    materialized = ida_funcs.get_func(int(ea))
+    materialized = ida_compat.get_func(ida_funcs, int(ea))
     assert materialized is not None, f"IDA function missing at 0x{ea:x}"
     assert int(materialized.start_ea) == int(ea)
     if int(materialized.end_ea) != end_ea:
@@ -126,7 +127,7 @@ def _resolve_fixture_ea(function: str) -> int:
             f"{function}; observed 0x{int(materialized.end_ea):x}"
         )
         idaapi.auto_wait()
-        materialized = ida_funcs.get_func(int(ea))
+        materialized = ida_compat.get_func(ida_funcs, int(ea))
         assert materialized is not None, f"IDA function missing at 0x{ea:x}"
     assert int(materialized.end_ea) == int(ea) + TARGET_SIZES[function], (
         f"fixture function extent drifted for {function}: "
@@ -302,7 +303,7 @@ def _loaded_call_eas(
     and rendered as a generic slot, so symbol matching or a sole-call fallback
     is not binding evidence.
     """
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     assert function is not None, f"IDA function missing at 0x{function_ea:x}"
     requested = str(marker_name)
     candidates: set[int] = set()
@@ -447,10 +448,11 @@ def _decompile_with_d810(state, function_ea: int):
         # D810 callback pipeline.  This is diagnostic-only; callers still fail
         # on None rather than treating a Hex-Rays failure as a D810 success.
         failure = ida_hexrays.hexrays_failure_t()
-        function = ida_funcs.get_func(function_ea)
+        function = ida_compat.get_func(ida_funcs, function_ea)
         direct = None
         if function is not None:
-            direct = ida_hexrays.decompile_func(
+            direct = ida_compat.decompile_func(
+                ida_hexrays,
                 function,
                 failure,
                 int(ida_hexrays.DECOMP_NO_CACHE),

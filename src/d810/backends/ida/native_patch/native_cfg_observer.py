@@ -5,16 +5,19 @@ from __future__ import annotations
 import ida_funcs
 import ida_gdl
 
+from d810.core import ida_compat
 from d810.transforms.native_cfg_normalization import NativeFlowchartBlock
 
 __all__ = ["capture_live_native_flowchart"]
 
 
 def capture_live_native_flowchart(function_ea: int) -> tuple[NativeFlowchartBlock, ...]:
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     if function is None or int(function.start_ea) != int(function_ea):
         raise RuntimeError(f"no exact function at 0x{int(function_ea):X}")
-    flowchart = ida_gdl.FlowChart(function)
+    flowchart = ida_gdl.FlowChart(
+        ida_compat.get_func_pointer(ida_funcs, int(function.start_ea))
+    )
     rows = []
     for block in flowchart:
         start_ea = int(block.start_ea)

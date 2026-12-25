@@ -35,12 +35,14 @@ pytestmark = [pytest.mark.requires_ida, pytest.mark.runtime, pytest.mark.hexrays
 ida_auto = pytest.importorskip("ida_auto")
 ida_bytes = pytest.importorskip("ida_bytes")
 ida_funcs = pytest.importorskip("ida_funcs")
+ida_range = pytest.importorskip("ida_range")
 ida_gdl = pytest.importorskip("ida_gdl")
 ida_hexrays = pytest.importorskip("ida_hexrays")
 ida_ua = pytest.importorskip("ida_ua")
 idaapi = pytest.importorskip("idaapi")
 idautils = pytest.importorskip("idautils")
 
+from d810.core import ida_compat
 from d810.backends.ida.native_patch.encoder import (  # noqa: E402
     plan_direct_jump_region,
 )
@@ -62,7 +64,7 @@ def _find_conditional_site(func_name: str):
     ea = idaapi.get_name_ea(idaapi.BADADDR, func_name)
     if ea == idaapi.BADADDR:
         pytest.skip(f"{func_name} not present in fixture")
-    func = ida_funcs.get_func(ea)
+    func = ida_compat.get_func(ida_funcs, ea)
     assert func is not None
 
     insn = ida_ua.insn_t()
@@ -87,8 +89,11 @@ def _find_conditional_site(func_name: str):
 
 def _successors(func_ea: int, block_tail_ea: int) -> set[int]:
     """Successor addresses of the basic block whose last instruction is at tail."""
-    func = ida_funcs.get_func(func_ea)
-    chart = ida_gdl.FlowChart(func, flags=ida_gdl.FC_PREDS)
+    func = ida_compat.get_func(ida_funcs, func_ea)
+    chart = ida_gdl.FlowChart(
+        ida_compat.get_func_pointer(ida_funcs, int(func.start_ea)),
+        flags=ida_gdl.FC_PREDS,
+    )
     for block in chart:
         insn = ida_ua.insn_t()
         cursor, last = block.start_ea, None
@@ -145,7 +150,7 @@ class TestLifecycleStrategyExperiment:
 
     def test_measure_both_strategies(self, ida_database, configure_hexrays):
         site_ea, size, taken, fallthrough = _find_conditional_site(TARGET_FUNCTION)
-        func_ea = ida_funcs.get_func(site_ea).start_ea
+        func_ea = ida_compat.get_func(ida_funcs, site_ea).start_ea
 
         original = ida_bytes.get_bytes(site_ea, size)
         plan = plan_direct_jump_region(site_ea, site_ea + size, taken)
@@ -217,7 +222,9 @@ class TestLifecycleStrategyExperiment:
         note("A: FINDING - pseudocode updated but IDA flowchart still stale")
 
         # ---------------- Strategy A': same, plus IDA reanalysis -------------
-        ida_funcs.reanalyze_function(ida_funcs.get_func(func_ea))
+        ida_compat.reanalyze_function(
+            ida_funcs, ida_compat.get_func(ida_funcs, func_ea)
+        )
         ida_auto.auto_wait()
         ida_hexrays.mark_cfunc_dirty(func_ea)
         a2_text = _decompile_text(func_ea)
@@ -227,7 +234,9 @@ class TestLifecycleStrategyExperiment:
 
         # ---------------- restore, so B starts from the same state -----------
         ida_bytes.patch_bytes(site_ea, original)
-        ida_funcs.reanalyze_function(ida_funcs.get_func(func_ea))
+        ida_compat.reanalyze_function(
+            ida_funcs, ida_compat.get_func(ida_funcs, func_ea)
+        )
         ida_auto.auto_wait()
         ida_hexrays.mark_cfunc_dirty(func_ea)
         restored = ida_bytes.get_bytes(site_ea, size)
@@ -238,7 +247,9 @@ class TestLifecycleStrategyExperiment:
 
         # ---------------- Strategy B: deferred write, then reanalyze ---------
         ida_bytes.patch_bytes(site_ea, patched)
-        ida_funcs.reanalyze_function(ida_funcs.get_func(func_ea))
+        ida_compat.reanalyze_function(
+            ida_funcs, ida_compat.get_func(ida_funcs, func_ea)
+        )
         ida_auto.auto_wait()
         ida_hexrays.mark_cfunc_dirty(func_ea)
         b_text = _decompile_text(func_ea)
@@ -327,7 +338,7 @@ def _callers_of(func_ea: int) -> set[int]:
             continue
         if not (insn.get_canon_feature() & idaapi.CF_CALL):
             continue
-        caller_func = ida_funcs.get_func(ref_ea)
+        caller_func = ida_compat.get_func(ida_funcs, ref_ea)
         if caller_func is None or caller_func.start_ea == func_ea:
             continue
         callers.add(caller_func.start_ea)
@@ -349,7 +360,7 @@ def _find_skippable_instruction(func_ea: int) -> tuple[int, int, int] | None:
     it is still the same primitive (``plan_direct_jump_region``), applied to
     a plain instruction instead of a ``jcc``.
     """
-    func = ida_funcs.get_func(func_ea)
+    func = ida_compat.get_func(ida_funcs, func_ea)
     if func is None:
         return None
     insn = ida_ua.insn_t()
@@ -375,21 +386,21 @@ def _scan_shared_tail_chunks() -> list[tuple[int, list[int]]]:
 
     A function tail with more than one referer is code genuinely shared by
     more than one function (e.g. linker identical-code-folding) -- IDA's own
-    concept (``func_t.refqty`` / ``get_fchunk_referer``), not a d810 one.
+    concept (a tail's referers), not a d810 one.
     This scans the whole binary rather than assuming a shared chunk exists.
     """
-    shared: list[tuple[int, list[int]]] = []
-    for idx in range(ida_funcs.get_fchunk_qty()):
-        chunk = ida_funcs.getn_fchunk(idx)
-        if chunk is None or not ida_funcs.is_func_tail(chunk):
-            continue
-        if chunk.refqty <= 1:
-            continue
-        owners = [
-            ida_funcs.get_fchunk_referer(chunk.start_ea, i) for i in range(chunk.refqty)
-        ]
-        shared.append((chunk.start_ea, owners))
-    return shared
+    owners_by_tail: dict[int, list[int]] = {}
+    for function_ea in idautils.Functions():
+        function = ida_compat.get_func(ida_funcs, function_ea)
+        chunks = ida_compat.func_chunks(ida_range, ida_funcs, function)
+        next(chunks)  # The entry chunk is not a tail.
+        for tail_ea, _end_ea in chunks:
+            owners_by_tail.setdefault(tail_ea, []).append(function_ea)
+    return [
+        (tail_ea, owners)
+        for tail_ea, owners in sorted(owners_by_tail.items())
+        if len(owners) > 1
+    ]
 
 
 def _pick_target_with_caller() -> tuple[int, set[int], tuple[int, int, int]]:
@@ -522,7 +533,9 @@ class TestCacheInvalidationRadius:
         ida_bytes.patch_bytes(skip_start, patched)
         assert ida_bytes.get_bytes(skip_start, len(patched)) == patched
 
-        ida_funcs.reanalyze_function(ida_funcs.get_func(func_ea))
+        ida_compat.reanalyze_function(
+            ida_funcs, ida_compat.get_func(ida_funcs, func_ea)
+        )
         ida_auto.auto_wait()
         erased = ida_hexrays.mark_cfunc_dirty(func_ea)
         note(f"mark_cfunc_dirty(F) erased an existing cache entry: {erased}")

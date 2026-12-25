@@ -10,6 +10,7 @@ import sqlite3
 import struct
 import uuid
 
+from d810.core import ida_compat
 from d810.core.input_identity_attestation import (
     CurrentInputIdentityEvidence,
     InputIdentityAttestation,
@@ -173,12 +174,15 @@ def function_fingerprint(
     function_ea: int,
     imagebase: int,
     ida_bytes: object,
+    ida_funcs: object,
     idautils: object,
 ) -> str:
     """Hash exact native function items in a portable RVA-prefixed format."""
 
     hasher = hashlib.sha256()
-    item_eas = tuple(sorted({int(ea) for ea in idautils.FuncItems(function_ea)}))
+    item_eas = tuple(
+        sorted(set(map(int, ida_compat.func_items(idautils, ida_funcs, function_ea))))
+    )
     if not item_eas:
         raise ValueError(f"function 0x{function_ea:X} has no native items")
     for item_ea in item_eas:
@@ -204,7 +208,7 @@ def segment_map_digest(ida_segment: object) -> str:
         raise ValueError("current database has no segments")
     rows: list[tuple[int, int, int, int, int]] = []
     for index in range(quantity):
-        segment = ida_segment.getnseg(index)
+        segment = ida_compat.get_segment_by_num(ida_segment, index)
         if segment is None:
             raise ValueError(f"segment {index} is unavailable")
         start = int(segment.start_ea)
@@ -241,7 +245,7 @@ def collect_current_input_identity_evidence(
 ) -> CurrentInputIdentityEvidence:
     """Read every current-IDB property that must match an attestation."""
 
-    pfn = ida_funcs.get_func(int(function_ea))
+    pfn = ida_compat.get_func(ida_funcs, int(function_ea))
     if pfn is None:
         raise ValueError(f"0x{int(function_ea):X} is not inside a function")
     function_start = int(pfn.start_ea)
@@ -252,7 +256,7 @@ def collect_current_input_identity_evidence(
     return CurrentInputIdentityEvidence(
         idb_creation_time=int(idaapi.get_idb_ctime()),
         processor=str(ida_idp.get_idp_name() or ""),
-        bitness=int(ida_funcs.get_func_bits(pfn)),
+        bitness=int(ida_compat.get_func_bits(ida_funcs, pfn)),
         imagebase=imagebase,
         segment_map_digest=segment_map_digest(ida_segment),
         function_rva=function_rva,
@@ -260,6 +264,7 @@ def collect_current_input_identity_evidence(
             function_ea=function_start,
             imagebase=imagebase,
             ida_bytes=ida_bytes,
+            ida_funcs=ida_funcs,
             idautils=idautils,
         ),
     )

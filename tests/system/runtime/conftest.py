@@ -19,6 +19,7 @@ import pytest
 from tests.system.runtime.support.disposable_idb import (  # noqa: F401,E402
     copy_of_idb,
 )
+from d810.core import ida_compat
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -54,11 +55,11 @@ def gen_microcode_at_maturity(func_ea: int, maturity: int):
     import ida_hexrays
     import idaapi
 
-    func = idaapi.get_func(func_ea)
+    func = ida_compat.get_func(idaapi, func_ea)
     if func is None:
         return None
 
-    mbr = ida_hexrays.mba_ranges_t(func)
+    mbr = ida_compat.microcode_ranges(ida_hexrays, func)
     hf = ida_hexrays.hexrays_failure_t()
     mba = ida_hexrays.gen_microcode(mbr, hf, None, ida_hexrays.DECOMP_NO_WAIT, maturity)
     return mba

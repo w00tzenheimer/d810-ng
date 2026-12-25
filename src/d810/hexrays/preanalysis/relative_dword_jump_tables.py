@@ -19,6 +19,7 @@ from collections import deque
 from dataclasses import dataclass
 import re
 
+from d810.core import ida_compat
 from d810.core.logging import getLogger
 from d810.core.typing import Iterable
 
@@ -382,13 +383,16 @@ def _native_blocks_and_candidates(
     import ida_ua  # type: ignore[import-untyped]
     import idaapi  # type: ignore[import-untyped]
 
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     if function is None:
         return (), ()
     blocks: list[NativeRegisterBlock] = []
     candidates: list[tuple[int, int]] = []
     badaddr = int(getattr(idaapi, "BADADDR", -1))
-    for block in ida_gdl.FlowChart(function, flags=ida_gdl.FC_PREDS):
+    for block in ida_gdl.FlowChart(
+        ida_compat.get_func_pointer(ida_funcs, int(function.start_ea)),
+        flags=ida_gdl.FC_PREDS,
+    ):
         instructions: list[tuple[int, object]] = []
         writes: list[tuple[int, int | None]] = []
         saved_r15: dict[str, int] = {}
@@ -518,7 +522,7 @@ def _decode_named_relative_table(
     import ida_funcs  # type: ignore[import-untyped]
     import ida_name  # type: ignore[import-untyped]
 
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     if function is None:
         return None
     table_name = str(ida_name.get_name(int(table_ea)) or "")
@@ -532,7 +536,7 @@ def _decode_named_relative_table(
         raw = int(ida_bytes.get_dword(int(table_ea) + index * 4))
         delta = raw - 0x100000000 if raw & 0x80000000 else raw
         target = int(table_ea) + delta
-        owner = ida_funcs.get_func(target)
+        owner = ida_compat.get_func(ida_funcs, target)
         if (
             owner is None
             or int(owner.start_ea) != int(function.start_ea)

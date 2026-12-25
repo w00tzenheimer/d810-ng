@@ -16,6 +16,7 @@ from tests.system.e2e.hash_bound.native_transition_oracle import (
     NativeCfgBlock,
     NativeInstruction,
 )
+from d810.core import ida_compat
 
 
 def _compact_operand(ea: int, operand_index: int) -> str:
@@ -190,11 +191,14 @@ def capture_native_selector_cfg(
 ) -> tuple[NativeCfgBlock, ...]:
     """Capture native blocks without consulting D810 recovery evidence."""
 
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     if function is None:
         raise ValueError(f"no native function at 0x{int(function_ea):X}")
     blocks: list[NativeCfgBlock] = []
-    for flow_block in ida_gdl.FlowChart(function, flags=ida_gdl.FC_PREDS):
+    for flow_block in ida_gdl.FlowChart(
+        ida_compat.get_func_pointer(ida_funcs, int(function.start_ea)),
+        flags=ida_gdl.FC_PREDS,
+    ):
         instruction_eas = tuple(
             int(ea)
             for ea in idautils.Heads(int(flow_block.start_ea), int(flow_block.end_ea))
@@ -243,7 +247,7 @@ def capture_native_selector_cfg(
 def capture_exact_native_instructions(
     function_ea: int,
 ) -> tuple[NativeInstruction, ...]:
-    function = ida_funcs.get_func(int(function_ea))
+    function = ida_compat.get_func(ida_funcs, int(function_ea))
     if function is None:
         raise ValueError(f"no native function at 0x{int(function_ea):X}")
     instructions: list[NativeInstruction] = []

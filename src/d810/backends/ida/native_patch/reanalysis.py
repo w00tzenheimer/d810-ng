@@ -27,6 +27,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from d810.core import ida_compat
 from d810.backends.ida.type_serialization import (
     SerializedTinfoParts,
     apply_serialized_tinfo,
@@ -108,10 +109,10 @@ class IdaFunctionReanalyzer:
         import ida_auto
         import ida_funcs
 
-        func = ida_funcs.get_func(function_ea)
+        func = ida_compat.get_func(ida_funcs, function_ea)
         if func is None:
             raise ValueError(f"no function owns ea {function_ea:#x}")
-        ida_funcs.reanalyze_function(func)
+        ida_compat.reanalyze_function(ida_funcs, func)
         # Measured on IDA 9.4 (Docker system-test run, Task 6):
         # reanalyze_function() alone can leave a stale successor set on a
         # block elsewhere in the same function (not merely near the patched
@@ -215,15 +216,9 @@ class IdaFunctionExtentRestorer:
     @staticmethod
     def _live_chunk_ranges(func) -> tuple[tuple[int, int], ...]:
         import ida_funcs
+        import ida_range
 
-        ranges: list[tuple[int, int]] = []
-        iterator = ida_funcs.func_tail_iterator_t(func)
-        ok = iterator.main()
-        while ok:
-            chunk = iterator.chunk()
-            ranges.append((int(chunk.start_ea), int(chunk.end_ea)))
-            ok = iterator.next()
-        return tuple(ranges)
+        return tuple(ida_compat.func_chunks(ida_range, ida_funcs, func))
 
     @staticmethod
     def _serialized_type(entry_ea: int):
@@ -255,7 +250,7 @@ class IdaFunctionExtentRestorer:
         # ``JUMPOUT(0x1800099D4)``, where asserting the extent alone restores
         # bytes and boundaries exactly. Deleting items pulls the function
         # record apart faster than re-decoding puts it back.
-        func = ida_funcs.get_func(entry_ea)
+        func = ida_compat.get_func(ida_funcs, entry_ea)
         if func is None:
             if not ida_funcs.add_func(entry_ea, entry_end_ea):
                 return False
@@ -263,21 +258,21 @@ class IdaFunctionExtentRestorer:
             if not ida_funcs.set_func_end(entry_ea, entry_end_ea):
                 return False
 
-        func = ida_funcs.get_func(entry_ea)
+        func = ida_compat.get_func(ida_funcs, entry_ea)
         if func is None:
             return False
         live_chunks = set(self._live_chunk_ranges(func))
         for start_ea, _end_ea in sorted(live_chunks - set(expected_chunks)):
             if start_ea == entry_ea:
                 continue
-            if not ida_funcs.remove_func_tail(func, start_ea):
+            if not ida_compat.remove_func_tail(ida_funcs, func, start_ea):
                 return False
-        func = ida_funcs.get_func(entry_ea)
+        func = ida_compat.get_func(ida_funcs, entry_ea)
         if func is None:
             return False
         live_chunks = set(self._live_chunk_ranges(func))
         for start_ea, end_ea in sorted(expected_tails - live_chunks):
-            if not ida_funcs.append_func_tail(func, start_ea, end_ea):
+            if not ida_compat.append_func_tail(ida_funcs, func, start_ea, end_ea):
                 return False
 
         if not ida_funcs.set_func_flags(entry_ea, ownership.function_flags):
@@ -292,7 +287,7 @@ class IdaFunctionExtentRestorer:
         if not apply_serialized_tinfo(entry_ea, type_parts):
             return False
 
-        restored = ida_funcs.get_func(entry_ea)
+        restored = ida_compat.get_func(ida_funcs, entry_ea)
         if restored is None:
             return False
         expected_type = None

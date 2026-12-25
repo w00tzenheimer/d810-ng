@@ -17,6 +17,7 @@ ida_xref = pytest.importorskip("ida_xref")
 idautils = pytest.importorskip("idautils")
 idc = pytest.importorskip("idc")
 
+from d810.core import ida_compat
 from d810.backends.hexrays.native_patch_lifecycle import (  # noqa: E402
     IdaCallerDiscovery,
     IdaCfuncCacheInvalidator,
@@ -175,7 +176,7 @@ def _first_jump_non_successor_target() -> tuple[int, int, int]:
     metadata = IdaMetadataActionExecutor()
     for raw_function_ea in idautils.Functions():
         function_ea = int(raw_function_ea)
-        function = ida_funcs.get_func(function_ea)
+        function = ida_compat.get_func(ida_funcs, function_ea)
         assert function is not None
         item_heads = tuple(
             int(ea) for ea in idautils.Heads(function_ea, int(function.end_ea))
@@ -209,7 +210,7 @@ def test_unknown_item_target_fails_closed_without_metadata_drift(copy_of_idb) ->
     evidence and abstain before the gateway starts a transaction.
     """
     function_ea, source_ea, target_ea = _first_jump_non_successor_target()
-    function = ida_funcs.get_func(function_ea)
+    function = ida_compat.get_func(ida_funcs, function_ea)
     assert function is not None
     size = int(ida_bytes.get_item_size(target_ea))
     assert size > 0
@@ -264,7 +265,7 @@ def test_enabled_request_applies_real_metadata_plan_and_records_child_effects(
 ) -> None:
     """The migrated path reaches live IDA only through the authorized gateway."""
     function_ea, source_ea, target_ea = _first_jump_non_successor_target()
-    function = ida_funcs.get_func(function_ea)
+    function = ida_compat.get_func(ida_funcs, function_ea)
     assert function is not None
     request = NativePatchPlanRequest(
         materialization=IndirectLabelMaterializationPlan(

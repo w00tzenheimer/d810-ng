@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from d810.core import ida_compat
 from d810.core.typing import Any, Callable, Iterable, Mapping, Optional
 
 
@@ -80,7 +81,7 @@ def get_func_ea(name_or_ea: str) -> int:
             cand = int(name_or_ea, 16)
         except ValueError:
             cand = None
-        if cand is not None and idaapi.get_func(cand):
+        if cand is not None and ida_compat.get_func(idaapi, cand):
             ea = cand
 
     return ea

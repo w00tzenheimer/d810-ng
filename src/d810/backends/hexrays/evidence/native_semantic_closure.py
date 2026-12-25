@@ -12,6 +12,7 @@ import ida_idp
 import ida_ua
 import idaapi
 
+from d810.core import ida_compat
 from d810.analyses.control_flow.native_cfg_adapter import (
     NativeFlowBlockFact,
     build_native_cfg_from_flow_facts,
@@ -58,7 +59,7 @@ class NativeSemanticCfgResult:
 
 
 def _owner_func_ea(ea: int) -> int | None:
-    owner = ida_funcs.get_func(int(ea))
+    owner = ida_compat.get_func(ida_funcs, int(ea))
     return None if owner is None else int(owner.start_ea)
 
 
@@ -194,7 +195,9 @@ def _decode_missing_flow_block(
         if is_call:
             next_flags = ida_bytes.get_full_flags(next_ea)
             has_continuation = can_decode_native_call_continuation(
-                function_contains=bool(ida_funcs.func_contains(function, next_ea)),
+                function_contains=bool(
+                    ida_compat.func_contains(ida_funcs, function, next_ea)
+                ),
                 ida_marks_flow=bool(ida_bytes.is_flow(next_flags)),
                 is_direct_call=direct_target_ea is not None,
                 is_code=bool(ida_bytes.is_code(next_flags)),
@@ -237,7 +240,7 @@ def _decode_missing_flow_block(
                 )
             successors = (direct_target_ea,)
             if is_conditional_jump or (
-                ida_funcs.func_contains(function, next_ea)
+                ida_compat.func_contains(ida_funcs, function, next_ea)
                 and ida_bytes.is_flow(ida_bytes.get_full_flags(next_ea))
             ):
                 successors += (next_ea,)
@@ -300,7 +303,9 @@ def _flowchart_facts(
 ) -> dict[int, NativeFlowBlockFact]:
     normalized_resolver_cut_eas = {int(source_ea) for source_ea in resolver_cut_eas}
     facts_by_start_ea = {}
-    for flow_block in ida_gdl.FlowChart(function):
+    for flow_block in ida_gdl.FlowChart(
+        ida_compat.get_func_pointer(ida_funcs, int(function.start_ea))
+    ):
         start_ea = int(flow_block.start_ea)
         end_ea = int(flow_block.end_ea)
         tail_ea = int(ida_bytes.prev_head(end_ea, start_ea))

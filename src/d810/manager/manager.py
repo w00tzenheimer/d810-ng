@@ -6,6 +6,7 @@ import importlib
 import json
 import pathlib
 
+from d810.core import ida_compat
 from d810.core import (
     MOP_CONSTANT_CACHE,
     MOP_TO_AST_CACHE,
@@ -3078,7 +3079,7 @@ class D810Manager:
         def _function_owner(ea: int) -> int | None:
             import ida_funcs
 
-            function = ida_funcs.get_func(int(ea))
+            function = ida_compat.get_func(ida_funcs, int(ea))
             return None if function is None else int(function.start_ea)
 
         gateway = IdbPreparationGateway(
@@ -3444,12 +3445,14 @@ class D810Manager:
             def _observe() -> IndirectLabelMaterializationResult:
                 import ida_funcs
 
-                func = ida_funcs.get_func(request.materialization.function_ea)
+                func = ida_compat.get_func(
+                    ida_funcs, request.materialization.function_ea
+                )
                 count = sum(
                     1
                     for target_ea in request.materialization.target_eas
                     if func is not None
-                    and (owner := ida_funcs.get_func(target_ea)) is not None
+                    and (owner := ida_compat.get_func(ida_funcs, target_ea)) is not None
                     and int(owner.start_ea) == int(func.start_ea)
                 )
                 return IndirectLabelMaterializationResult(

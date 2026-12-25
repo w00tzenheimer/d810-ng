@@ -4,6 +4,7 @@ import dataclasses
 import functools
 import importlib
 import weakref
+from d810.core import ida_compat
 from d810.hexrays.ir.native_identity import native_object_identity
 from d810.core import typing
 from d810.core.typing import Protocol, runtime_checkable
@@ -1580,7 +1581,7 @@ class MicroCodeInterpreter(object):
                 emulator_log.debug(
                     "formatted segment register: {0}".format(formatted_seg_register)
                 )
-            mem_seg = idaapi.getseg(load_address)
+            mem_seg = ida_compat.get_segment(idaapi, load_address)
             if mem_seg is None:
                 # If this address looks like a synthetic call/TEB/PEB sentinel, treat as unknown
                 # to avoid spurious MEMORY[0] issues, rather than erroring out.
@@ -1915,7 +1916,7 @@ class MicroCodeInterpreter(object):
                 )
             )
         elif mop.t == ida_hexrays.mop_v:
-            mem_seg = idaapi.getseg(mop.g)
+            mem_seg = ida_compat.get_segment(idaapi, mop.g)
             if mem_seg is None:
                 raise EmulationException(
                     "Reading a mop_v at 0x{0:X} (no segment)".format(mop.g)

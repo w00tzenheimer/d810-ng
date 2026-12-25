@@ -24,6 +24,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from d810.core import ida_compat
 from d810.core.typing import Any
 
 import pytest
@@ -391,11 +392,11 @@ def _gen_mba(function_ea: int) -> object:
     import ida_hexrays
     import idaapi
 
-    function = idaapi.get_func(function_ea)
+    function = ida_compat.get_func(idaapi, function_ea)
     if function is None:
         pytest.fail(f"BLOCKED: no function at 0x{function_ea:x}", pytrace=False)
     mba = ida_hexrays.gen_microcode(
-        ida_hexrays.mba_ranges_t(function),
+        ida_compat.microcode_ranges(ida_hexrays, function),
         ida_hexrays.hexrays_failure_t(),
         None,
         ida_hexrays.DECOMP_NO_WAIT,
@@ -958,11 +959,11 @@ def _solver_phase(backend: str) -> dict[str, Any]:
 def _live_cfg_sha256(function_ea: int) -> str:
     import idaapi
 
-    function = idaapi.get_func(function_ea)
+    function = ida_compat.get_func(idaapi, function_ea)
     if function is None:
         raise RuntimeError(f"no live function at 0x{function_ea:x}")
     blocks = []
-    for block in idaapi.FlowChart(function):
+    for block in idaapi.FlowChart(ida_compat.get_func_pointer(idaapi, function_ea)):
         blocks.append(
             (
                 int(block.start_ea),
@@ -1562,7 +1563,7 @@ def perf_gate_prerequisite(
         )
     import idaapi
 
-    if idaapi.get_func(_function_ea()) is None:
+    if ida_compat.get_func(idaapi, _function_ea()) is None:
         pytest.fail(
             f"BLOCKED: selected database has no function 0x{_function_ea():x}",
             pytrace=False,
