@@ -13,6 +13,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN_PATH = ROOT / "src" / "d810ng.py"
+DECOMPILER_PATH = ROOT / "src" / "d810" / "hexrays" / "decompiler.py"
+
+
+def _load_source(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _load_plugin_module(
@@ -140,11 +149,13 @@ def _load_plugin_module(
     ):
         monkeypatch.setitem(sys.modules, name, module)
 
-    spec = importlib.util.spec_from_file_location("d810ng_lifecycle_test", PLUGIN_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module, events
+    # The plugin imports this module, and the stub above hides the real package.
+    # Without this, the tests pass only if an earlier test has imported it.
+    decompiler_name = "d810.hexrays.decompiler"
+    monkeypatch.setitem(
+        sys.modules, decompiler_name, _load_source(decompiler_name, DECOMPILER_PATH)
+    )
+    return _load_source("d810ng_lifecycle_test", PLUGIN_PATH), events
 
 
 def test_init_keeps_plugin_alive_until_ready_to_run(
