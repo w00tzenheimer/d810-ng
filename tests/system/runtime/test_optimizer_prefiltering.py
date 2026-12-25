@@ -364,6 +364,69 @@ def test_cycle_receipt_skips_only_the_same_input_and_catalogue_generation_later(
     assert rule.calls == calls_after_cycle + 3
 
 
+def test_rewriting_a_second_copy_does_not_block_the_rule_at_later_maturities(
+    monkeypatch,
+):
+    """Two copies at one address both rewrite X to Y; that is not a loop."""
+    from d810.hexrays.hooks import optinsn_adapter
+    from d810.optimizers.microcode.instructions import handler as handler_module
+
+    class _SwappableInstruction:
+        def __init__(self, form: str):
+            self.form = form
+            self.ea = 0x180085F82
+
+        def swap(self, other):
+            self.form, other.form = other.form, self.form
+
+    class _TransitionRule(_StubRule):
+        def check_and_replace(self, _blk, ins):
+            self.calls += 1
+            return _SwappableInstruction({"X": "Y"}[ins.form])
+
+    monkeypatch.setattr(optinsn_adapter, "check_ins_mop_size_are_ok", lambda _ins: True)
+    monkeypatch.setattr(optinsn_adapter, "count_minsn_nodes", lambda _ins: 1)
+    monkeypatch.setattr(
+        optinsn_adapter,
+        "hash_minsn",
+        lambda ins, _func_ea=0: hash(ins.form),
+    )
+    monkeypatch.setattr(handler_module, "format_minsn_t", lambda ins: ins.form)
+
+    maturities = [ida_hexrays.MMAT_LOCOPT, ida_hexrays.MMAT_CALLS]
+    rule = _TransitionRule("CstSimplificationRule16", maturities)
+    optimizer = _ConcreteOptimizer(maturities, stats=None)
+    optimizer.add_rule(rule)
+    manager = _mutation_manager(optimizer, stats=None)
+    manager._cycle_quarantined_rule_names = defaultdict(set)
+    manager._cycle_receipts = {}
+    # A block with a serial number shares one rewrite history per address.
+    blk = SimpleNamespace(
+        serial=1,
+        mba=SimpleNamespace(
+            entry_ea=0x180084D00,
+            maturity=ida_hexrays.MMAT_LOCOPT,
+        ),
+    )
+
+    assert manager.optimize(blk, _SwappableInstruction("X"))
+    second_copy = _SwappableInstruction("X")
+    assert not manager.optimize(blk, second_copy)
+    assert second_copy.form == "X"
+    assert manager._cycle_quarantined_rule_names[
+        (0x180084D00, ida_hexrays.MMAT_LOCOPT, 0x180085F82)
+    ] == {"CstSimplificationRule16"}
+    assert manager._cycle_receipts == {}
+
+    manager.reset_maturity_cycle_detection()
+    manager.current_maturity = ida_hexrays.MMAT_CALLS
+    blk.mba.maturity = ida_hexrays.MMAT_CALLS
+
+    remaining_copy = _SwappableInstruction("X")
+    assert manager.optimize(blk, remaining_copy)
+    assert remaining_copy.form == "Y"
+
+
 def test_cycle_detection_rejects_a_noop_without_quarantining_its_producer(
     monkeypatch,
 ):
