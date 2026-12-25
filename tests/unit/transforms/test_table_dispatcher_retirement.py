@@ -46,20 +46,13 @@ def test_literal_switch_forecast_binds_full_retirement_with_shared_feeder(feeder
     from d810.transforms import dispatcher_corridor_coverage as coverage_api
     from d810.transforms.graph_modification import RedirectGoto
     from d810.transforms.unflatten_authority import bind, evaluate, model, proposal as proposal_api
-    from d810.transforms.unflatten_authority.ids import semantic_graph_inventory_digest
     from tests.unit.transforms.unflatten_authority.test_bind import (
         _corridor_inventories, _inventory_with_edges,
     )
 
     proposal, source, candidate = _corridor_inventories(candidate_full=True)
     def with_entry_at_handler(inventory):
-        return replace(inventory, entry_serial=2, inventory_digest=semantic_graph_inventory_digest(
-            inventory.phase, inventory.graph_fingerprint, inventory.generation,
-            inventory.blocks, inventory.subjects, inventory.bindings,
-            inventory.effects, inventory.terminals, inventory.topology,
-            inventory.reachable_serials, 2, inventory.source_subject_ids,
-            inventory.function_ea,
-        ))
+        return replace(inventory, entry_serial=2, )
     source = with_entry_at_handler(source)
     candidate = with_entry_at_handler(candidate)
     refs = {block.serial: block.block_ref for block in source.blocks}

@@ -159,6 +159,7 @@ _DERIVED_FIELDS = MappingProxyType({
     DetachedDeadHandlerComponentClaim: ("claim_id",),
     ExactInfeasibleEffectClaim: ("claim_id",),
     CorridorCoveragePath: ("path_id",),
+    CorridorCoverageForecast: ("forecast_id",),
     TerminalCycleBreakClaim: ("claim_id",),
     EquivalentSemanticRouteClaim: ("claim_id",),
     SemanticSubjectRef: ("subject_id",),

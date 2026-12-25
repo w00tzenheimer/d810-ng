@@ -15,7 +15,6 @@ from d810.transforms.unflatten_authority.ids import (
     authority_id,
     canonical_bytes,
     canonical_decode,
-    semantic_graph_inventory_digest,
 )
 
 
@@ -40,13 +39,6 @@ def _inventory(**overrides: object) -> model.SemanticGraphInventory:
         values["source_subject_ids"] = tuple(item.subject_id for item in values["subjects"])
     if "function_ea" not in values:
         values["function_ea"] = 0
-    values["inventory_digest"] = semantic_graph_inventory_digest(
-        values["phase"], values["graph_fingerprint"], values["generation"],
-        values["blocks"], values["subjects"], values["bindings"],
-        values["effects"], values["terminals"], values["topology"],
-        values["reachable_serials"],
-        values["entry_serial"], values["source_subject_ids"], values["function_ea"],
-    )
     return model.SemanticGraphInventory(**values)
 
 
@@ -485,7 +477,7 @@ def test_inventory_rejects_missing_successor_and_empty_default_closure() -> None
             phase=model.UnflattenAuthorityPhase.PROJECTED_PREFLIGHT,
             graph_fingerprint=authority_id("empty-default"), generation=3,
             blocks=(), subjects=(), bindings=(), effects=(), terminals=(),
-            topology=(), inventory_digest=authority_id("digest"),
+            topology=(), 
         )
 
 def test_unique_binding_must_own_a_closed_inventory_block() -> None:
@@ -674,12 +666,6 @@ def test_inventory_revalidates_nested_refs_and_rejects_plan_refs_in_producer() -
             graph_fingerprint=authority_id("graph"), generation=3,
             blocks=(model.InventoryBlockObservation(1, ref, 1, (), (), (), None),),
             subjects=(), bindings=(), effects=(), terminals=(), topology=(),
-            inventory_digest=semantic_graph_inventory_digest(
-                model.UnflattenAuthorityPhase.PRODUCER_FORECAST,
-                authority_id("graph"), 3,
-                (model.InventoryBlockObservation(1, ref, 1, (), (), (), None),),
-                (), (), (), (), (), (1,), 1, (), 0,
-            ),
             reachable_serials=(1,), entry_serial=1, source_subject_ids=(), function_ea=0,
         )
 
@@ -781,10 +767,9 @@ def test_inventory_requires_instruction_rows_for_native_origins_and_mapped_ancho
     block = model.InventoryBlockObservation(1, ref, 2, (1,), (), (), None, (instruction,), tail_opcode=0, raw_tail_opcode=0, tail_kind=InsnKind.NOP)
     phase = model.UnflattenAuthorityPhase.PRODUCER_FORECAST
     fingerprint = authority_id("graph")
-    digest = semantic_graph_inventory_digest(phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0)
     with pytest.raises(ValueError):
         model.SemanticGraphInventory(
-            phase, fingerprint, 3, (block,), (), (), (), (), (), digest, (1,), 1, (), 0,
+            phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0,
         )
 
 
@@ -796,11 +781,10 @@ def test_inventory_revalidates_nested_native_identity_graph() -> None:
     block = model.InventoryBlockObservation(1, ref, 1, (1,), (), (), None, (instruction,), tail_opcode=0, raw_tail_opcode=0, tail_kind=InsnKind.NOP)
     phase = model.UnflattenAuthorityPhase.PRODUCER_FORECAST
     fingerprint = authority_id("graph")
-    digest = semantic_graph_inventory_digest(phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0)
     object.__setattr__(key, "input_identity", "")
     with pytest.raises((TypeError, ValueError)):
         model.SemanticGraphInventory(
-            phase, fingerprint, 3, (block,), (), (), (), (), (), digest, (1,), 1, (), 0,
+            phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0,
         )
 
 
@@ -811,11 +795,10 @@ def test_inventory_rejects_native_identity_bool_before_normalization() -> None:
     block = model.InventoryBlockObservation(1, ref, 1, (1,), (), (), None, (_obs(0, 1, 0, 0),), tail_opcode=0, raw_tail_opcode=0, tail_kind=InsnKind.NOP)
     phase = model.UnflattenAuthorityPhase.PRODUCER_FORECAST
     fingerprint = authority_id("graph")
-    digest = semantic_graph_inventory_digest(phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0)
     object.__setattr__(identity, "exact_instruction_eas", frozenset({True}))
     with pytest.raises((TypeError, ValueError)):
         model.SemanticGraphInventory(
-            phase, fingerprint, 3, (block,), (), (), (), (), (), digest, (1,), 1, (), 0,
+            phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0,
         )
     assert type(next(iter(identity.exact_instruction_eas))) is bool
 
@@ -846,10 +829,9 @@ def test_inventory_rejects_native_interval_outside_domain_in_every_phase(
             instruction_observations=(_obs(0, 1, 0, 0),),
         )
     fingerprint = authority_id("graph")
-    digest = semantic_graph_inventory_digest(phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0)
     with pytest.raises((TypeError, ValueError)):
         model.SemanticGraphInventory(
-            phase, fingerprint, 3, (block,), (), (), (), (), (), digest, (1,), 1, (), 0,
+            phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0,
         )
 
 
@@ -932,10 +914,9 @@ def test_inventory_rejects_foreign_valid_native_identity() -> None:
     block = model.InventoryBlockObservation(1, ref, 0x1000, (0x1000,), (), (), None, (instruction,), tail_opcode=0, raw_tail_opcode=0, tail_kind=InsnKind.NOP)
     phase = model.UnflattenAuthorityPhase.PRODUCER_FORECAST
     fingerprint = authority_id("graph")
-    digest = semantic_graph_inventory_digest(phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0)
     with pytest.raises(ValueError):
         model.SemanticGraphInventory(
-            phase, fingerprint, 3, (block,), (), (), (), (), (), digest, (1,), 1, (), 0,
+            phase, fingerprint, 3, (block,), (), (), (), (), (), (1,), 1, (), 0,
         )
 
 

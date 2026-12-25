@@ -10,7 +10,7 @@ from d810.transforms.cfg_transaction import PlanBlockRef
 from d810.transforms.unflatten_authority import producer_api
 from d810.transforms.unflatten_authority import transaction_api
 from d810.transforms.unflatten_authority import model
-from d810.transforms.unflatten_authority.ids import authority_id, semantic_graph_inventory_digest, _subject_factory
+from d810.transforms.unflatten_authority.ids import authority_id, _subject_factory
 
 
 _BADADDR = 0xFFFFFFFFFFFFFFFF
@@ -1913,12 +1913,8 @@ def _topology_inventory(*, topology: tuple[model.InventoryTopologyIncidence, ...
         )
         for subject in subjects
     )
-    digest = semantic_graph_inventory_digest(
-        phase, fingerprint, 3, blocks, subjects, bindings, (), (), topology, closure,
-        1, tuple(item.subject_id for item in subjects), 0,
-    )
     return model.SemanticGraphInventory(
-        phase, fingerprint, 3, blocks, subjects, bindings, (), (), topology, digest,
+        phase, fingerprint, 3, blocks, subjects, bindings, (), (), topology, 
         closure,
         1,
         tuple(item.subject_id for item in subjects),

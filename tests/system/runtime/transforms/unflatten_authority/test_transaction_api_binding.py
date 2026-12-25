@@ -1910,10 +1910,9 @@ def test_transaction_phases_own_distinct_closed_canonical_sessions(monkeypatch):
     projected_session = seen[0][1]
     assert projected_session is seen[1][1]
     assert projected_session.phase is CanonicalSessionPhase.PROJECTED_PREPARATION
-    # Each constructor still computes the supplied digest plus the strict
-    # public dataclass digest check.  The session removes later consumers'
-    # replays; internal single-digest minting remains a separate plan step.
-    assert projected_session.metrics.inventory_validations == 4
+    # The source and projected inventories are each validated once, when they
+    # are built.  The session removes later consumers' replays.
+    assert projected_session.metrics.inventory_validations == 2
     observed_session = seen[2][1]
     assert observed_session is not projected_session
     assert observed_session.phase is CanonicalSessionPhase.OBSERVED_REVALIDATION

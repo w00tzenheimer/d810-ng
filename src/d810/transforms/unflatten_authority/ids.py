@@ -47,7 +47,6 @@ from .canonical_session import (
     record_content_id_mint,
     record_content_id_reuse,
     record_deep_validation,
-    record_inventory_validation,
     record_materialization,
     record_occurrence_stamp,
     record_roundtrip_decode,
@@ -187,6 +186,23 @@ def lazy_identity_is_pending(record: object, name: str) -> bool:
     except AttributeError:
         return True
     return False
+
+
+def verify_read_lazy_identities(record: object) -> None:
+    """Reject a record whose content no longer matches an ID already read.
+
+    An ID that nobody has read yet cannot disagree with the content, so
+    validating a new record performs no hashing.
+    """
+
+    for name, derive in _LAZY_IDENTITY[type(record)].items():
+        if lazy_identity_is_pending(record, name):
+            continue
+        supplied = getattr(record, name)
+        if type(supplied) is not str or supplied != derive(record):
+            raise ValueError(
+                f"{name} does not match {type(record).__name__} content"
+            )
 
 
 _REGISTRIES_READY = False
@@ -2435,7 +2451,6 @@ def semantic_graph_inventory_digest(*fields: object) -> str:
     if len(fields) != 15:
         raise TypeError("semantic graph inventory digest requires fifteen fields")
     digest = content_id(SEMANTIC_GRAPH_INVENTORY_SCHEMA, tuple(fields))
-    record_inventory_validation()
     return digest
 
 

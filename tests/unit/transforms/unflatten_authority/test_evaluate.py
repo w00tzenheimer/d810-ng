@@ -706,7 +706,7 @@ def test_evaluator_rejects_empty_or_incomplete_exclusion_path_correlations() -> 
         (exclusion,), ((exclusion_id, path_ids),),
     ))
     forecast = model.CorridorCoverageForecast(
-        forecast_id, inputs.proposal.plan_id, inputs.source_inventory.function_ea,
+        inputs.proposal.plan_id, inputs.source_inventory.function_ea,
         inputs.proposal.source_identity_catalog.native_key,
         inputs.source_inventory.generation, dispatcher_ref, 0x1000,
         paths, path_ids, (), True, ((exclusion_id, exclusion_digest),),
@@ -903,13 +903,8 @@ def test_corridor_coverage_uses_plan_catalog_without_graph_rescan() -> None:
         path_nodes, None,
         model.CorridorPathDisposition.STRUCTURALLY_COVERED, (),
     )
-    forecast_id = canonical_authority_id((
-        "unflatten.corridor-coverage-forecast.v1", proposal_values["plan_id"],
-        0, proposal_values["source_identity_catalog"].native_key, 3,
-        block_ref("b0"), 0x1000, (path,), (path_id,), (), True, (), (), (),
-    ))
     proposal_values["corridor_coverage_forecast"] = model.CorridorCoverageForecast(
-        forecast_id, proposal_values["plan_id"], 0,
+        proposal_values["plan_id"], 0,
         proposal_values["source_identity_catalog"].native_key, 3, block_ref("b0"),
         0x1000, (path,), (path_id,), (), True, (), (), (),
     )
@@ -976,7 +971,6 @@ def test_derived_inputs_reject_reminted_inventory_function_ea() -> None:
     reminted_source = replace(
         inputs.source_inventory,
         function_ea=wrong_function_ea,
-        inventory_digest=wrong_digest,
     )
     candidate_digest = semantic_graph_inventory_digest(
         inputs.candidate_inventory.phase, inputs.candidate_inventory.graph_fingerprint,
@@ -990,7 +984,6 @@ def test_derived_inputs_reject_reminted_inventory_function_ea() -> None:
     reminted_candidate = replace(
         inputs.candidate_inventory,
         function_ea=wrong_function_ea,
-        inventory_digest=candidate_digest,
     )
     from copy import copy
     reminted_receipt = copy(inputs.preparation_receipt)
@@ -1784,15 +1777,9 @@ def _complete_inputs(*, source_subjects: tuple[model.SemanticSubjectRef, ...], c
             if proposal.corridor_coverage_forecast is not None
             else 0
         )
-        digest = semantic_graph_inventory_digest(
-            phase_value, fingerprint, generation, blocks, subjects, bindings,
-            effects, terminals, topology, closure,
-            entry_serial if blocks else 0,
-            tuple(item.subject_id for item in partition), function_ea,
-        )
         return model.SemanticGraphInventory(
             phase_value, fingerprint, generation, blocks, subjects, bindings,
-            effects, terminals, topology, digest, closure,
+            effects, terminals, topology, closure,
             entry_serial if blocks else 0,
             tuple(item.subject_id for item in partition),
             function_ea,
@@ -3694,7 +3681,7 @@ def test_topology_support_requires_named_reciprocal_peer_rows() -> None:
     peer = _role_subject(model.SemanticSubjectRole.DISPATCHER_ENTRY, "topology-peer")
     payload = model.TopologyEvidencePayload(
         entry.subject_id, (), (peer.subject_id,), True,
-        canonical_authority_id(()), canonical_authority_id(()),
+        
     )
     evidence = _evidence_factory(
         model.AuthorityEvidence, model.AuthorityEvidenceKind.TOPOLOGY,
@@ -3812,7 +3799,7 @@ def test_evidence_header_subject_and_phase_mismatch_is_rejected() -> None:
     subject = _role_subject(model.SemanticSubjectRole.SOURCE_ENTRY, "header")
     other = _role_subject(model.SemanticSubjectRole.DISPATCHER_ENTRY, "foreign-header")
     payload = model.TopologyEvidencePayload(
-        subject.subject_id, (), (), True, canonical_authority_id(()), canonical_authority_id(()),
+        subject.subject_id, (), (), True, 
     )
     evidence = _evidence_factory(
         model.AuthorityEvidence, model.AuthorityEvidenceKind.TOPOLOGY, other,

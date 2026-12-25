@@ -460,14 +460,8 @@ def _minimal_corridor_forecast(model, proposal):
     path = model.CorridorCoveragePath(
         nodes, None, model.CorridorPathDisposition.STRUCTURALLY_COVERED, (),
     )
-    forecast_id = canonical_authority_id((
-        "unflatten.corridor-coverage-forecast.v1", proposal.plan_id,
-        dispatcher.anchor_ea, proposal.source_identity_catalog.native_key,
-        proposal.source_identity_catalog.generation, dispatcher_ref,
-        dispatcher.anchor_ea, (path,), (path_id,), (), True, (), (), (),
-    ))
     return model.CorridorCoverageForecast(
-        forecast_id, proposal.plan_id, dispatcher.anchor_ea,
+        proposal.plan_id, dispatcher.anchor_ea,
         proposal.source_identity_catalog.native_key,
         proposal.source_identity_catalog.generation, dispatcher_ref,
         dispatcher.anchor_ea, (path,), (path_id,), (), True, (), (), (),
@@ -554,7 +548,7 @@ def test_default_gap_authority_requires_exact_path_and_phase_linkage() -> None:
         (residual_legacy_path.path_id,), True, (), (), (),
     )
     base_forecast = model.CorridorCoverageForecast(
-        canonical_authority_id(base_content), covered_base_forecast.plan_id,
+        covered_base_forecast.plan_id,
         covered_base_forecast.function_ea, covered_base_forecast.source_native_key,
         covered_base_forecast.source_generation, covered_base_forecast.dispatcher_ref,
         covered_base_forecast.dispatcher_anchor_ea, (residual_legacy_path,), (),
@@ -675,15 +669,8 @@ def _default_gap_wrapper(model, covered_forecast, *, token="union"):
         legacy_path.nodes, legacy_path.state_merge,
         model.CorridorPathDisposition.RESIDUAL, (),
     )
-    base_content = (
-        "unflatten.corridor-coverage-forecast.v1", covered_forecast.plan_id,
-        covered_forecast.function_ea, covered_forecast.source_native_key,
-        covered_forecast.source_generation, covered_forecast.dispatcher_ref,
-        covered_forecast.dispatcher_anchor_ea, (residual_path,), (),
-        (residual_path.path_id,), True, (), (), (),
-    )
     base = model.CorridorCoverageForecast(
-        canonical_authority_id(base_content), covered_forecast.plan_id,
+        covered_forecast.plan_id,
         covered_forecast.function_ea, covered_forecast.source_native_key,
         covered_forecast.source_generation, covered_forecast.dispatcher_ref,
         covered_forecast.dispatcher_anchor_ea, (residual_path,), (),
@@ -1616,7 +1603,7 @@ def test_every_evidence_kind_accepts_only_its_exact_payload_class() -> None:
     payloads = {
         model.AuthorityEvidenceKind.PHASE_BINDING: model.PhaseBindingEvidencePayload(binding),
         model.AuthorityEvidenceKind.TOPOLOGY: model.TopologyEvidencePayload(
-            subject.subject_id, (), (), True, authority_id("expected"), authority_id("candidate"),
+            subject.subject_id, (), (), True, 
         ),
         model.AuthorityEvidenceKind.STRUCTURAL_LINEAGE: model.StructuralLineageEvidencePayload(
             subject.subject_id, (subject.subject_id,), model.StructuralDisposition.PRESERVED, (), None,

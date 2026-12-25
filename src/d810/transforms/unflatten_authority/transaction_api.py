@@ -1423,7 +1423,6 @@ from d810.transforms.unflatten_authority.ids import (
     bound_unflatten_binding_id,
     content_id,
     semantic_graph_fingerprint,
-    semantic_graph_inventory_digest,
     projected_authority_id,
 )
 
@@ -4376,23 +4375,6 @@ def _build_semantic_graph_inventory(
             "observed route and lowered conditional topology authority overlap",
         )
     reachable_tuple = tuple(sorted(reachable))
-    digest = semantic_graph_inventory_digest(
-        phase,
-        fingerprint,
-        proposal.source_identity_catalog.generation,
-        tuple(block_rows),
-        subjects,
-        bindings,
-        effects,
-        terminals,
-        topology,
-        reachable_tuple,
-        graph.entry_serial,
-        source_subject_ids,
-        graph.func_ea,
-        observed_route_topology_occurrences,
-        observed_lowered_conditional_topology_occurrences,
-    )
     return construct(
         model.SemanticGraphInventory,
         phase,
@@ -4404,7 +4386,6 @@ def _build_semantic_graph_inventory(
         effects,
         terminals,
         topology,
-        digest,
         reachable_tuple,
         materialization.entry_serial,
         source_subject_ids,

@@ -73,7 +73,8 @@ def _capture(table: StructuralTable, value: object, active: set[int]) -> Structu
         names = _FIELDS[cls]
         if tuple(item.name for item in fields(cls)) != names:
             raise TypeError("inventory record schema drift")
-        children = tuple(_capture(table, object.__getattribute__(value, name), active)
+        # ``getattr`` so that a content ID nobody has read yet is derived here.
+        children = tuple(_capture(table, getattr(value, name), active)
                          for name in names)
         return table.intern(Kind.SUBJECT, None, (cls.__module__, cls.__qualname__), children)
     finally:
@@ -121,5 +122,12 @@ def _materialize(table: StructuralTable, ref: StructuralRef) -> object:
         names = _FIELDS[cls]
         if len(node.children) != len(names):
             raise StructuralIdentityError("inventory record has a foreign field count")
-        return cls(**{name: _materialize(table, child) for name, child in zip(names, node.children)})
+        values = {name: _materialize(table, child) for name, child in zip(names, node.children)}
+        if cls is not model.SemanticGraphInventory:
+            return cls(**values)
+        supplied = values.pop("inventory_digest")
+        inventory = cls(**values)
+        if type(supplied) is not str or inventory.inventory_digest != supplied:
+            raise StructuralIdentityError("inventory digest differs from its content")
+        return inventory
     return proposal_inputs._materialize(table, ref)

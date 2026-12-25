@@ -1448,7 +1448,11 @@ def _dimensions(
     detached_dead_handler_ids: frozenset[str] = frozenset(),
 ) -> tuple[model.ObligationKey, ...]:
     result: set[model.ObligationKey] = set()
-    relation_dimensions = {(item.target_subject_id, item.dimension) for item in conditional_relations}
+    dimensions_by_target: dict[object, set[model.SafetyDimension]] = {}
+    for relation in conditional_relations:
+        dimensions_by_target.setdefault(relation.target_subject_id, set()).add(
+            relation.dimension
+        )
     terminal_cycle_carrier_ids = {
         claim.cycle_subject.subject_id
         for claim in claims
@@ -1483,9 +1487,8 @@ def _dimensions(
                 }
             ]
         dimensions.extend(
-            dimension for target_id, dimension in relation_dimensions
-            if target_id == subject.subject_id
-            and dimension not in dimensions
+            dimension for dimension in dimensions_by_target.get(subject.subject_id, ())
+            if dimension not in dimensions
         )
         result.update(model.ObligationKey(subject, dimension) for dimension in dimensions)
     return tuple(sorted(result, key=lambda key: (key.subject.subject_id, key.dimension.value)))
@@ -1528,6 +1531,8 @@ def _validate_justification_graph(
         model.UnflattenJustificationRule.DETACHED_COMPONENT_PROVEN,
     }
     claim_ids = {claim.claim_id for claim in claims}
+    first_claim_by_id = {claim.claim_id: claim for claim in reversed(claims)}
+    source_id_set = frozenset(source_subject_ids)
     for item in justifications:
         if item.phase is not phase:
             raise ValueError("justification phase does not match case phase")
@@ -1600,7 +1605,7 @@ def _validate_justification_graph(
                         or (
                             phase is not model.UnflattenAuthorityPhase.PRODUCER_FORECAST
                             and binding.status is model.SubjectBindingStatus.MISSING
-                            and binding.subject.subject_id in set(source_subject_ids)
+                            and binding.subject.subject_id in source_id_set
                         )
                     )
                     and binding.graph_fingerprint == candidate_fingerprint
@@ -1651,7 +1656,7 @@ def _validate_justification_graph(
                         candidate_generation,
                         allow_source_indexed_missing=(
                             phase is not model.UnflattenAuthorityPhase.PRODUCER_FORECAST
-                            and target.subject_id in set(source_subject_ids)
+                            and target.subject_id in source_id_set
                         ),
                     )
                 ):
@@ -1782,7 +1787,7 @@ def _validate_justification_graph(
                 if not correlated:
                     raise ValueError("justification premise is outside conclusion subject scope")
         if item.claim_id is not None and claims:
-            claim = next((claim for claim in claims if claim.claim_id == item.claim_id), None)
+            claim = first_claim_by_id.get(item.claim_id)
             if claim is None:
                 raise ValueError("justification claim is outside claim inventory")
             allowed = {
@@ -2737,6 +2742,18 @@ def _retained_dispatcher_handler_delivery_path(
     return dispatcher.subject.subject_id, subject.subject_id
 
 
+def _incident_topology(
+    relations: Iterable[model.TopologyEdgeRelation],
+) -> dict[object, tuple[model.TopologyEdgeRelation, ...]]:
+    """Return each subject's relations, in their given order, in one pass."""
+
+    incident: dict[object, list[model.TopologyEdgeRelation]] = {}
+    for relation in relations:
+        for endpoint in {relation.source_subject_id, relation.target_subject_id}:
+            incident.setdefault(endpoint, []).append(relation)
+    return {endpoint: tuple(rows) for endpoint, rows in incident.items()}
+
+
 def _evaluator_fact_evidence(
     inputs: model.DerivedUnflattenPreparationInputs,
     phase: model.UnflattenAuthorityPhase,
@@ -3404,22 +3421,18 @@ def _evaluator_fact_evidence(
     # loop below deliberately visits only canonical physical subjects, so
     # emit these view facts here rather than accidentally making topology a
     # side effect of loss classification.
+    projected_incident = _incident_topology(projected_topology_reference)
+    observed_incident = _incident_topology(candidate_topology)
     for subject in source_subjects:
         if subject.role not in topology_roles:
             continue
-        expected = tuple(
-            item for item in projected_topology_reference
-            if subject.subject_id in (item.source_subject_id, item.target_subject_id)
-        )
-        observed = tuple(
-            item for item in candidate_topology
-            if subject.subject_id in (item.source_subject_id, item.target_subject_id)
-        )
+        expected = projected_incident.get(subject.subject_id, ())
+        observed = observed_incident.get(subject.subject_id, ())
         topology = model.TopologyEvidencePayload(
             subject.subject_id,
             tuple(sorted({item.source_subject_id for item in expected if item.target_subject_id == subject.subject_id})),
             tuple(sorted({item.target_subject_id for item in expected if item.source_subject_id == subject.subject_id})),
-            has_reciprocal_edges(expected), _authority_id_digest(expected), _authority_id_digest(observed), expected, observed,
+            has_reciprocal_edges(expected), expected, observed,
         )
         evidence.append(_evidence_factory(
             model.AuthorityEvidence, model.AuthorityEvidenceKind.TOPOLOGY,
@@ -3573,8 +3586,8 @@ def _evaluator_fact_evidence(
             evidence.append(_evidence_factory(model.AuthorityEvidence, model.AuthorityEvidenceKind.STRUCTURAL_LINEAGE, subject, phase, lineage))
         if subject.role not in topology_roles:
             continue
-        expected = tuple(item for item in projected_topology_reference if subject.subject_id in (item.source_subject_id, item.target_subject_id))
-        observed = tuple(item for item in candidate_topology if subject.subject_id in (item.source_subject_id, item.target_subject_id))
+        expected = projected_incident.get(subject.subject_id, ())
+        observed = observed_incident.get(subject.subject_id, ())
         topology = model.TopologyEvidencePayload(
             subject.subject_id,
             tuple(sorted({
@@ -3585,7 +3598,7 @@ def _evaluator_fact_evidence(
                 item.target_subject_id for item in expected
                 if item.source_subject_id == subject.subject_id
             })),
-            has_reciprocal_edges(expected), _authority_id_digest(expected), _authority_id_digest(observed), expected, observed,
+            has_reciprocal_edges(expected), expected, observed,
         )
         evidence.append(_evidence_factory(model.AuthorityEvidence, model.AuthorityEvidenceKind.TOPOLOGY, subject, phase, topology))
 
@@ -3596,14 +3609,8 @@ def _evaluator_fact_evidence(
             or helper.subject_id in source_subject_ids
         ):
             continue
-        expected = tuple(
-            item for item in projected_topology_reference
-            if helper.subject_id in (item.source_subject_id, item.target_subject_id)
-        )
-        observed = tuple(
-            item for item in candidate_topology
-            if helper.subject_id in (item.source_subject_id, item.target_subject_id)
-        )
+        expected = projected_incident.get(helper.subject_id, ())
+        observed = observed_incident.get(helper.subject_id, ())
         evidence.append(_evidence_factory(
             model.AuthorityEvidence,
             model.AuthorityEvidenceKind.TOPOLOGY,
@@ -3620,8 +3627,6 @@ def _evaluator_fact_evidence(
                     if item.source_subject_id == helper.subject_id
                 })),
                 has_reciprocal_edges(expected),
-                _authority_id_digest(expected),
-                _authority_id_digest(observed),
                 expected, observed,
             ),
         ))
@@ -4026,11 +4031,12 @@ def build_semantic_case(
             raise ValueError("conditional relation has an unsupported dimension")
     if any(binding.subject.subject_id not in source_ids for binding in source_bindings):
         raise ValueError("source binding is outside source inventory")
-    if any(binding.subject.subject_id not in source_ids | candidate_ids for binding in candidate_bindings):
+    inventory_ids = source_ids | candidate_ids
+    if any(binding.subject.subject_id not in inventory_ids for binding in candidate_bindings):
         raise ValueError("candidate binding is outside candidate inventory")
     if {binding.subject.subject_id for binding in source_bindings} != source_ids:
         raise ValueError("source binding inventory is incomplete")
-    if {binding.subject.subject_id for binding in candidate_bindings} != source_ids | candidate_ids:
+    if {binding.subject.subject_id for binding in candidate_bindings} != inventory_ids:
         raise ValueError("candidate binding inventory is incomplete; include MISSING rows")
     claim_subject_ids = {
         subject.subject_id for claim in inputs.claims for subject in _claim_subjects(claim)
@@ -4194,6 +4200,9 @@ def build_semantic_case(
         raise ValueError("source inventory must contain the exact use-def value-flow subject")
     value_flow = value_flows[0]
     subjects = tuple(sorted({*source_subjects, *(subject for subject in candidate_subjects if subject.role is model.SemanticSubjectRole.PLANNED_HELPER)}, key=_subject_key))
+    first_subject_by_id = {
+        subject.subject_id: subject for subject in reversed(subjects)
+    }
     phase_bindings = (
         source_bindings
         if phase is model.UnflattenAuthorityPhase.PRODUCER_FORECAST
@@ -4335,7 +4344,7 @@ def build_semantic_case(
                 (item, False) for item in gate.refuted_subject_ids
             )
             for affected, passed in gate_targets:
-                subject = next((item for item in subjects if item.subject_id == affected), None)
+                subject = first_subject_by_id.get(affected)
                 if subject is None:
                     raise ValueError("generic gate targets a foreign subject")
                 if subject.role is not expected_role:
@@ -4678,11 +4687,6 @@ def build_semantic_case(
             header_target = payload.subject_id
             if any(value not in known_subject_ids for value in (*payload.predecessor_subject_ids, *payload.successor_subject_ids)):
                 raise ValueError("topology evidence references a foreign subject")
-            if (
-                payload.expected_shape_digest != _authority_id_digest(payload.expected_edge_relations)
-                or payload.candidate_shape_digest != _authority_id_digest(payload.candidate_edge_relations)
-            ):
-                raise ValueError("topology digest does not match canonical edge relations")
             expected_relations = set(payload.expected_edge_relations)
             candidate_relations = set(payload.candidate_edge_relations)
             if not topology_relations_match(
@@ -5131,10 +5135,7 @@ def build_semantic_case(
             if payload.disposition is model.StructuralDisposition.AUTHORIZED_RETIREMENT:
                 targets = ()
                 continue
-            source_subject = next(
-                (subject for subject in subjects if subject.subject_id == payload.source_subject_id),
-                None,
-            )
+            source_subject = first_subject_by_id.get(payload.source_subject_id)
             normalized_loss_claim = next(
                 (
                     claim
@@ -5220,7 +5221,7 @@ def build_semantic_case(
             classified_loss = bool(classified_loss and classified_loss.authorized_loss)
             targets = () if classified_loss else ((payload.effect_subject_id, model.SafetyDimension.EFFECT_PRESERVATION, payload.preserved, rule),)
         elif type(payload) is model.ReachabilityEvidencePayload:
-            target = next((subject for subject in subjects if subject.subject_id == payload.target_subject_id), None)
+            target = first_subject_by_id.get(payload.target_subject_id)
             dimension = {model.SemanticSubjectRole.SOURCE_ENTRY: model.SafetyDimension.ENTRY_REACHABILITY, model.SemanticSubjectRole.DISPATCHER_ENTRY: model.SafetyDimension.ENTRY_REACHABILITY, model.SemanticSubjectRole.AUTHORITATIVE_HANDLER: model.SafetyDimension.HANDLER_REACHABILITY, model.SemanticSubjectRole.TERMINAL_SITE: model.SafetyDimension.TERMINAL_REACHABILITY}.get(target.role) if target is not None else None
             if dimension is not None:
                 targets = ((payload.target_subject_id, dimension, payload.reachable, model.UnflattenJustificationRule.SUBJECT_REACHABLE if payload.reachable else model.UnflattenJustificationRule.SUBJECT_UNREACHABLE),)
@@ -5334,7 +5335,7 @@ def build_semantic_case(
                 # inventory, but exact classified loss is normalized by its
                 # receipt-correlated claim and must not become a refutation.
                 continue
-            subject = next((subject for subject in subjects if subject.subject_id == target_id), None)
+            subject = first_subject_by_id.get(target_id)
             key = model.ObligationKey(subject, dimension) if subject is not None else None
             if key is not None and key in required:
                 _add_justification(justifications, key, rule, model.EvidencePolarity.SUPPORTS if passed else model.EvidencePolarity.REFUTES, phase, (item.evidence_id,))

@@ -666,14 +666,8 @@ def corridor_coverage_forecast_from_legacy_metadata(
     )
     if payload["planned_completion_status"] != expected_planned:
         raise ValueError("legacy corridor planned completion status is not derived")
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", proposal.plan_id,
-        payload["function_ea"], proposal.source_identity_catalog.native_key,
-        proposal.source_identity_catalog.generation, dispatcher_ref, dispatcher_ea,
-        paths, covered, residual, payload["enumeration_complete"], digests, exclusions, exclusion_paths,
-    ))
     return CorridorCoverageForecast(
-        forecast_id, proposal.plan_id, payload["function_ea"], proposal.source_identity_catalog.native_key,
+        proposal.plan_id, payload["function_ea"], proposal.source_identity_catalog.native_key,
         proposal.source_identity_catalog.generation, dispatcher_ref, dispatcher_ea,
         paths, covered, residual, payload["enumeration_complete"], digests, exclusions, exclusion_paths,
     )

@@ -28,7 +28,7 @@ from d810.transforms.cfg_transaction import (
 )
 from d810.transforms.plan import PatchRedirectBranch, PatchRedirectGoto
 from d810.transforms.unflatten_authority.ids import (
-    authority_id, canonical_bytes, semantic_graph_inventory_digest, route_realization_id,
+    authority_id, canonical_bytes, route_realization_id,
     projected_route_realization_row_id, projected_route_realization_id,
     cloned_semantic_instruction_origin_id, cloned_semantic_observation_digest,
     cloned_semantic_prefix_id, patch_step_fact_id, _claim_factory, _subject_factory,
@@ -1419,21 +1419,6 @@ def test_local_alias_projected_binding_uses_unique_native_ea_not_source_ordinal(
     shifted_inventory = replace(
         projected,
         blocks=shifted_blocks,
-        inventory_digest=semantic_graph_inventory_digest(
-            projected.phase,
-            projected.graph_fingerprint,
-            projected.generation,
-            shifted_blocks,
-            projected.subjects,
-            projected.bindings,
-            projected.effects,
-            projected.terminals,
-            projected.topology,
-            projected.reachable_serials,
-            projected.entry_serial,
-            projected.source_subject_ids,
-            projected.function_ea,
-        ),
     )
 
     draft = bind._draft_local_alias_binding(
@@ -1475,14 +1460,6 @@ def test_local_alias_accepts_native_pointer_width_mov_for_scalar_access() -> Non
     pointer_inventory = replace(
         projected,
         blocks=blocks,
-        inventory_digest=semantic_graph_inventory_digest(
-            projected.phase, projected.graph_fingerprint,
-            projected.generation, blocks, projected.subjects,
-            projected.bindings, projected.effects, projected.terminals,
-            projected.topology, projected.reachable_serials,
-            projected.entry_serial, projected.source_subject_ids,
-            projected.function_ea,
-        ),
     )
 
     draft = bind._draft_local_alias_binding(
@@ -1751,21 +1728,6 @@ def test_slice_c0_real_transaction_local_leaf_wrapper_keeps_exact_coordinates(
     )
     projected_inventory = replace(
         values["projected_inventory"], blocks=mutated_blocks,
-        inventory_digest=semantic_graph_inventory_digest(
-            values["projected_inventory"].phase,
-            values["projected_inventory"].graph_fingerprint,
-            values["projected_inventory"].generation,
-            mutated_blocks,
-            values["projected_inventory"].subjects,
-            values["projected_inventory"].bindings,
-            values["projected_inventory"].effects,
-            values["projected_inventory"].terminals,
-            values["projected_inventory"].topology,
-            values["projected_inventory"].reachable_serials,
-            values["projected_inventory"].entry_serial,
-            values["projected_inventory"].source_subject_ids,
-            values["projected_inventory"].function_ea,
-        ),
     )
     try:
         with pytest.raises(bind._ProjectedSiteDraftViolation) as raised:
@@ -5216,12 +5178,6 @@ def test_3b3_projected_corridor_retained_prefix_rewire_fails_closed() -> None:
     )
     mutated = replace(
         projected, blocks=blocks, topology=topology,
-        inventory_digest=semantic_graph_inventory_digest(
-            projected.phase, projected.graph_fingerprint, projected.generation,
-            blocks, projected.subjects, projected.bindings, projected.effects,
-            projected.terminals, topology, projected.reachable_serials,
-            projected.entry_serial, projected.source_subject_ids, projected.function_ea,
-        ),
     )
     result = realize_projected_routes_for_test(
         source_authority=authority, plan=plan, source_inventory=source,
@@ -5290,15 +5246,8 @@ def test_3b3_projected_branch_helper_requires_exact_synthetic_goto() -> None:
     helper = replace(helper, graph_start_ea=0x9000)
     bindings = projected.bindings
     blocks = tuple(helper if row.serial == helper.serial else row for row in projected.blocks)
-    topology = projected.topology
     mutated = replace(
         projected, blocks=blocks, bindings=bindings,
-        inventory_digest=semantic_graph_inventory_digest(
-            projected.phase, projected.graph_fingerprint, projected.generation,
-            blocks, projected.subjects, bindings, projected.effects,
-            projected.terminals, topology, projected.reachable_serials,
-            projected.entry_serial, projected.source_subject_ids, projected.function_ea,
-        ),
     )
     result = realize_projected_routes_for_test(
         source_authority=authority, plan=plan, source_inventory=source,
@@ -6992,14 +6941,8 @@ def _replace_projected_block(inventory, block, *, observation_rows, topology=Non
         else binding
         for binding in inventory.bindings
     )
-    digest = semantic_graph_inventory_digest(
-        inventory.phase, inventory.graph_fingerprint, inventory.generation,
-        blocks, inventory.subjects, bindings, inventory.effects,
-        inventory.terminals, topology, tuple(sorted(reachable)),
-        inventory.entry_serial, inventory.source_subject_ids, inventory.function_ea,
-    )
     return replace(inventory, blocks=blocks, bindings=bindings, topology=topology,
-                   reachable_serials=tuple(sorted(reachable)), inventory_digest=digest)
+                   reachable_serials=tuple(sorted(reachable)), )
 
 
 def test_compiler_conditional_redirect_prelude_is_preserved_then_rejected_with_exact_step_coordinates() -> None:
@@ -9105,21 +9048,6 @@ def _source_inventory_with_logical_endpoint_rows(
     ordered_bindings = tuple(sorted(bindings, key=lambda item: item.subject.subject_id))
     source_subject_ids = tuple(item.subject_id for item in ordered_subjects)
     inventory_generation = inventory.generation if generation is None else generation
-    digest = semantic_graph_inventory_digest(
-        inventory.phase,
-        inventory.graph_fingerprint,
-        inventory_generation,
-        inventory.blocks,
-        ordered_subjects,
-        ordered_bindings,
-        inventory.effects,
-        inventory.terminals,
-        inventory.topology,
-        inventory.reachable_serials,
-        inventory.entry_serial,
-        source_subject_ids,
-        inventory.function_ea,
-    )
     return model.SemanticGraphInventory(
         inventory.phase,
         inventory.graph_fingerprint,
@@ -9130,7 +9058,6 @@ def _source_inventory_with_logical_endpoint_rows(
         inventory.effects,
         inventory.terminals,
         inventory.topology,
-        digest,
         inventory.reachable_serials,
         inventory.entry_serial,
         source_subject_ids,
@@ -9598,21 +9525,6 @@ def _rewire_inventory(inventory, successors, *, generation=3, entry_serial=None,
             if not barrier_active or peer != dispatcher_serial
         )
     reachable_serials = tuple(sorted(reachable))
-    digest = semantic_graph_inventory_digest(
-        phase,
-        inventory.graph_fingerprint,
-        generation,
-        blocks,
-        inventory.subjects,
-        bindings,
-        effects,
-        terminals,
-        topology,
-        reachable_serials,
-        entry_serial,
-        inventory.source_subject_ids,
-        inventory.function_ea,
-    )
     return replace(
         inventory,
         phase=phase,
@@ -9624,7 +9536,6 @@ def _rewire_inventory(inventory, successors, *, generation=3, entry_serial=None,
         topology=topology,
         reachable_serials=reachable_serials,
         entry_serial=entry_serial,
-        inventory_digest=digest,
     )
 
 
@@ -9989,13 +9900,8 @@ def _corridor_inventories(*, candidate_full=False, disposition=None, enumeration
     )
     covered = (path_id,) if disposition is not model.CorridorPathDisposition.RESIDUAL else ()
     residual = (path_id,) if disposition is model.CorridorPathDisposition.RESIDUAL else ()
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", proposal_values["plan_id"],
-        0x1000, proposal_values["source_identity_catalog"].native_key, 3,
-        refs[0], 0x1000, (path,), covered, residual, enumeration_complete, (), (), (),
-    ))
     forecast = model.CorridorCoverageForecast(
-        forecast_id, proposal_values["plan_id"], 0x1000,
+        proposal_values["plan_id"], 0x1000,
         proposal_values["source_identity_catalog"].native_key, 3, refs[0],
         0x1000, (path,), covered, residual, enumeration_complete, (), (), (),
     )
@@ -10031,16 +9937,9 @@ def _corridor_inventories(*, candidate_full=False, disposition=None, enumeration
     source = inputs.source_inventory
 
     def close_coordinates(inventory, *, entry_serial, reachable, function_ea):
-        digest = semantic_graph_inventory_digest(
-            inventory.phase, inventory.graph_fingerprint, inventory.generation,
-            inventory.blocks, inventory.subjects, inventory.bindings,
-            inventory.effects, inventory.terminals, inventory.topology,
-            reachable, entry_serial, inventory.source_subject_ids, function_ea,
-        )
         return replace(
             inventory, entry_serial=entry_serial,
             reachable_serials=reachable, function_ea=function_ea,
-            inventory_digest=digest,
         )
 
     source = close_coordinates(
@@ -10079,15 +9978,9 @@ def _inventory_rephase(inventory, *, phase, fingerprint, generation):
         replace(binding, phase=phase, graph_fingerprint=fingerprint, generation=generation)
         for binding in inventory.bindings
     )
-    digest = semantic_graph_inventory_digest(
-        phase, fingerprint, generation, inventory.blocks, inventory.subjects,
-        bindings, inventory.effects, inventory.terminals, inventory.topology,
-        inventory.reachable_serials, inventory.entry_serial,
-        inventory.source_subject_ids, inventory.function_ea,
-    )
     return replace(
         inventory, phase=phase, graph_fingerprint=fingerprint,
-        generation=generation, bindings=bindings, inventory_digest=digest,
+        generation=generation, bindings=bindings, 
     )
 
 
@@ -10138,16 +10031,9 @@ def _inventory_with_edges(
     reachable_serials = _inventory_reachable_serials(
         inventory, blocks=blocks, subjects=inventory.subjects,
     )
-    digest = semantic_graph_inventory_digest(
-        inventory.phase, inventory.graph_fingerprint, inventory.generation,
-        blocks, inventory.subjects, inventory.bindings, inventory.effects,
-        inventory.terminals, topology, reachable_serials,
-        inventory.entry_serial, inventory.source_subject_ids,
-        inventory.function_ea,
-    )
     return replace(
         inventory, blocks=blocks, topology=topology,
-        reachable_serials=reachable_serials, inventory_digest=digest,
+        reachable_serials=reachable_serials, 
     )
 
 
@@ -10240,14 +10126,8 @@ def _corridor_forecast_variant(proposal, *, state_merge=None, disposition=None, 
     path = model.CorridorCoveragePath(base.nodes, state_merge, disposition, ())
     covered = (path_id,) if disposition is not model.CorridorPathDisposition.RESIDUAL else ()
     residual = (path_id,) if disposition is model.CorridorPathDisposition.RESIDUAL else ()
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
-        forecast.function_ea, forecast.source_native_key, forecast.source_generation,
-        forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (path,), covered,
-        residual, enumeration_complete, (), (), (),
-    ))
     changed = model.CorridorCoverageForecast(
-        forecast_id, forecast.plan_id, forecast.function_ea,
+        forecast.plan_id, forecast.function_ea,
         forecast.source_native_key, forecast.source_generation,
         forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (path,), covered,
         residual, enumeration_complete, (), (), (),
@@ -10477,14 +10357,9 @@ def _detached_inventory(
         reachable.add(serial)
         pending.extend(successors[serial])
     reachable_serials = tuple(sorted(reachable))
-    digest = semantic_graph_inventory_digest(
-        phase, fingerprint, generation, blocks, canonical_subjects, bindings,
-        effects, terminals, topology, reachable_serials, 0,
-        tuple(item.subject_id for item in canonical_subjects), 0x2000,
-    )
     return model.SemanticGraphInventory(
         phase, fingerprint, generation, blocks, canonical_subjects, bindings,
-        effects, terminals, topology, digest, reachable_serials, 0,
+        effects, terminals, topology, reachable_serials, 0,
         tuple(item.subject_id for item in canonical_subjects), 0x2000,
     )
 
@@ -11117,17 +10992,11 @@ def test_candidate_inventory_rejects_unmapped_generated_reachable_call_site() ->
             item.instruction_ea, item.terminal_kind.value,
         ),
     ))
-    digest = semantic_graph_inventory_digest(
-        candidate.phase, candidate.graph_fingerprint, candidate.generation,
-        blocks, candidate.subjects, candidate.bindings, effects, terminals,
-        candidate.topology, candidate.reachable_serials, candidate.entry_serial,
-        candidate.source_subject_ids, candidate.function_ea,
-    )
     with pytest.raises(ValueError, match="candidate reachable effects are missing subjects"):
         model.SemanticGraphInventory(
             candidate.phase, candidate.graph_fingerprint, candidate.generation,
             blocks, candidate.subjects, candidate.bindings, effects, terminals,
-            candidate.topology, digest, candidate.reachable_serials,
+            candidate.topology, candidate.reachable_serials,
             candidate.entry_serial, candidate.source_subject_ids,
             candidate.function_ea,
         )
@@ -11502,8 +11371,10 @@ def test_retirement_phase_matrix_fails_closed_for_ambiguous_or_stale_member(
                 status=binding_status,
             )
         bindings.append(binding)
+    # The published digest names the original rows.
+    assert projected_inventory.inventory_digest
     object.__setattr__(projected_inventory, "bindings", tuple(bindings))
-    with pytest.raises(ValueError, match="inventory_digest does not match inventory content"):
+    with pytest.raises(ValueError, match="inventory_digest does not match"):
         bind.bind_retired_dispatcher_infrastructure_claim(
             claim=claim,
             proposal=proposal,
@@ -12369,14 +12240,8 @@ def test_bind_corridor_direct_dispatcher_self_edge(
     )
     covered_ids = () if residual else (path.path_id,)
     residual_ids = (path.path_id,) if residual else ()
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
-        forecast.function_ea, forecast.source_native_key, forecast.source_generation,
-        forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (path,),
-        covered_ids, residual_ids, forecast.enumeration_complete, (), (), (),
-    ))
     proposal = replace(proposal, corridor_coverage_forecast=replace(
-        forecast, forecast_id=forecast_id, paths=(path,),
+        forecast, paths=(path,),
         covered_path_ids=covered_ids, residual_path_ids=residual_ids,
     ))
 
@@ -12458,21 +12323,6 @@ def test_bind_corridor_unreachable_dispatcher_covers_isolated_structural_residue
         bindings=bindings,
         reachable_serials=reachable,
         entry_serial=3,
-        inventory_digest=semantic_graph_inventory_digest(
-            candidate.phase,
-            candidate.graph_fingerprint,
-            candidate.generation,
-            blocks,
-            subjects,
-            bindings,
-            candidate.effects,
-            candidate.terminals,
-            candidate.topology,
-            reachable,
-            3,
-            source_subject_ids,
-            candidate.function_ea,
-        ),
         source_subject_ids=source_subject_ids,
     )
     model.validate_semantic_graph_inventory(isolated)
@@ -12494,14 +12344,8 @@ def test_bind_corridor_forecast_requires_reachable_source_and_nonempty_path_doma
 
     proposal, source, candidate = _corridor_inventories()
     forecast = proposal.corridor_coverage_forecast
-    empty_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
-        forecast.function_ea, forecast.source_native_key, forecast.source_generation,
-        forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (), (), (),
-        forecast.enumeration_complete, (), (), (),
-    ))
     empty = model.CorridorCoverageForecast(
-        empty_id, forecast.plan_id, forecast.function_ea, forecast.source_native_key,
+        forecast.plan_id, forecast.function_ea, forecast.source_native_key,
         forecast.source_generation, forecast.dispatcher_ref,
         forecast.dispatcher_anchor_ea, (), (), (), True, (), (), (),
     )
@@ -12549,13 +12393,6 @@ def test_bind_corridor_candidate_reachable_topology_loss_remains_nonfull_coverag
     drifted = replace(
         candidate,
         blocks=blocks, topology=topology,
-        inventory_digest=semantic_graph_inventory_digest(
-            candidate.phase, candidate.graph_fingerprint, candidate.generation,
-            blocks, candidate.subjects, candidate.bindings, candidate.effects,
-            candidate.terminals, topology, candidate.reachable_serials,
-            candidate.entry_serial, candidate.source_subject_ids,
-            candidate.function_ea,
-        ),
     )
     assert (1, 2) not in {
         (row.owner_serial, row.peer_serial)
@@ -12601,14 +12438,8 @@ def test_bind_corridor_source_path_node_ref_ea_and_order_mutations_reject(mutati
         base.disposition, (),
     ))
     path = model.CorridorCoveragePath(nodes, None, base.disposition, ())
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
-        forecast.function_ea, forecast.source_native_key, forecast.source_generation,
-        forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (path,), (path_id,),
-        (), True, (), (), (),
-    ))
     changed = model.CorridorCoverageForecast(
-        forecast_id, forecast.plan_id, forecast.function_ea,
+        forecast.plan_id, forecast.function_ea,
         forecast.source_native_key, forecast.source_generation,
         forecast.dispatcher_ref, forecast.dispatcher_anchor_ea,
         (path,), (path_id,), (), True, (), (), (),
@@ -12634,14 +12465,8 @@ def test_bind_corridor_state_merge_is_exact_path_minus_three_and_requires_branch
         base.disposition, (),
     ))
     path = model.CorridorCoveragePath(base.nodes, merge, base.disposition, ())
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
-        forecast.function_ea, forecast.source_native_key, forecast.source_generation,
-        forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (path,), (path_id,),
-        (), True, (), (), (),
-    ))
     changed = model.CorridorCoverageForecast(
-        forecast_id, forecast.plan_id, forecast.function_ea,
+        forecast.plan_id, forecast.function_ea,
         forecast.source_native_key, forecast.source_generation,
         forecast.dispatcher_ref, forecast.dispatcher_anchor_ea,
         (path,), (path_id,), (), True, (), (), (),
@@ -12860,15 +12685,8 @@ def test_bind_corridor_semantic_exclusion_requires_one_canonical_route_link() ->
         base.nodes, None,
         model.CorridorPathDisposition.SEMANTICALLY_EXCLUDED, (exclusion_id,),
     )
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
-        forecast.function_ea, forecast.source_native_key, forecast.source_generation,
-        forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (path,), (path_id,), (),
-        True, ((exclusion_id, exclusion_digest),), (exclusion,),
-        ((exclusion_id, (path_id,)),),
-    ))
     excluded_forecast = model.CorridorCoverageForecast(
-        forecast_id, forecast.plan_id, forecast.function_ea,
+        forecast.plan_id, forecast.function_ea,
         forecast.source_native_key, forecast.source_generation,
         forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (path,), (path_id,), (),
         True, ((exclusion_id, exclusion_digest),), (exclusion,),
@@ -13072,18 +12890,10 @@ def test_bind_corridor_semantic_exclusion_emits_exact_route_correlation() -> Non
         base.nodes, None,
         model.CorridorPathDisposition.SEMANTICALLY_EXCLUDED, (exclusion_id,),
     )
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
-        forecast.function_ea, forecast.source_native_key,
-        forecast.source_generation, forecast.dispatcher_ref,
-        forecast.dispatcher_anchor_ea, (path,), (path_id,), (), True,
-        ((exclusion_id, exclusion_digest),), (exclusion,),
-        ((exclusion_id, (path_id,)),),
-    ))
     proposal = replace(
         proposal,
         corridor_coverage_forecast=model.CorridorCoverageForecast(
-            forecast_id, forecast.plan_id, forecast.function_ea,
+            forecast.plan_id, forecast.function_ea,
             forecast.source_native_key, forecast.source_generation,
             forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, (path,),
             (path_id,), (), True, ((exclusion_id, exclusion_digest),),
@@ -13196,13 +13006,8 @@ def _default_gap_bound_projected_case(
     base_path = model.CorridorCoveragePath(
         path_nodes, None, model.CorridorPathDisposition.RESIDUAL, (),
     )
-    base_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", proposal.plan_id,
-        source.func_ea, proposal.source_identity_catalog.native_key, 1,
-        refs[1], 0x2000, (base_path,), (), (base_path_id,), True, (), (), (),
-    ))
     base = model.CorridorCoverageForecast(
-        base_id, proposal.plan_id, source.func_ea,
+        proposal.plan_id, source.func_ea,
         proposal.source_identity_catalog.native_key, 1, refs[1], 0x2000,
         (base_path,), (), (base_path_id,), True, (), (), (),
     )
@@ -13585,17 +13390,8 @@ def test_default_gap_rejects_extension_that_omits_one_base_residual() -> None:
     old_base = extension.base_forecast
     paths = (*old_base.paths, second_path)
     residual_ids = (*old_base.residual_path_ids, second_path_id)
-    base_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", old_base.plan_id,
-        old_base.function_ea, old_base.source_native_key,
-        old_base.source_generation, old_base.dispatcher_ref,
-        old_base.dispatcher_anchor_ea, paths, old_base.covered_path_ids,
-        residual_ids, old_base.enumeration_complete,
-        old_base.semantic_exclusion_digests, old_base.semantic_exclusions,
-        old_base.semantic_exclusion_path_ids,
-    ))
     changed_base = model.CorridorCoverageForecast(
-        base_id, old_base.plan_id, old_base.function_ea,
+        old_base.plan_id, old_base.function_ea,
         old_base.source_native_key, old_base.source_generation,
         old_base.dispatcher_ref, old_base.dispatcher_anchor_ea, paths,
         old_base.covered_path_ids, residual_ids,
@@ -13699,13 +13495,7 @@ def _default_gap_extension_args():
 
 def _default_gap_source_with_block_override(source, serial, block):
     blocks = tuple(block if item.serial == serial else item for item in source.blocks)
-    digest = semantic_graph_inventory_digest(
-        source.phase, source.graph_fingerprint, source.generation, blocks,
-        source.subjects, source.bindings, source.effects, source.terminals,
-        source.topology, source.reachable_serials, source.entry_serial,
-        source.source_subject_ids, source.function_ea,
-    )
-    return replace(source, blocks=blocks, inventory_digest=digest)
+    return replace(source, blocks=blocks, )
 
 
 def _default_gap_source_with_topology(
@@ -13735,14 +13525,8 @@ def _default_gap_source_with_topology(
     reachable = _inventory_reachable_serials(
         source, blocks=blocks, subjects=source.subjects,
     )
-    digest = semantic_graph_inventory_digest(
-        source.phase, source.graph_fingerprint, source.generation, blocks,
-        source.subjects, source.bindings, source.effects, source.terminals,
-        topology, reachable, source.entry_serial, source.source_subject_ids,
-        source.function_ea,
-    )
     return replace(source, blocks=blocks, topology=topology,
-                   reachable_serials=reachable, inventory_digest=digest)
+                   reachable_serials=reachable, )
 
 
 @pytest.mark.parametrize("kind", (InsnKind.STORE, InsnKind.CALL, InsnKind.RET, InsnKind.UNKNOWN))
@@ -17315,18 +17099,14 @@ def _task_15_local_projected_inventory_with_observation_drift(
     blocks = tuple(blocks)
     return replace(
         projected, blocks=blocks,
-        inventory_digest=semantic_graph_inventory_digest(
-            projected.phase, projected.graph_fingerprint, projected.generation,
-            blocks, projected.subjects, projected.bindings, projected.effects,
-            projected.terminals, projected.topology, projected.reachable_serials,
-            projected.entry_serial, projected.source_subject_ids,
-            projected.function_ea,
-        ),
     )
 
 
 def _task_15_publication_type_counts():
     """Count only accepted-closure publications; typed failures are excluded."""
+    # The registries hold weak references.  Collect first, so that an earlier
+    # test's unreachable records cannot vanish between two counts.
+    gc.collect()
     registries = (
         _private_route_registry(), bind._SITE_REGISTRY,
         bind._SITE_BINDING_REGISTRY,

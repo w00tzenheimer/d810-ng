@@ -2819,9 +2819,6 @@ def test_prepared_authority_accepts_only_inventory_owned_structural_stop_coordin
     from d810.ir.flowgraph import BlockKind
     from d810.transforms.cfg_transaction import LogicalBlockRef
     from d810.transforms.unflatten_authority import model, transaction_api
-    from d810.transforms.unflatten_authority.ids import (
-        semantic_graph_inventory_digest,
-    )
 
     fixture, source, plan, projected, gates = _c1_direct_preparation_case()
     prepared = transaction_api.prepare_unflatten_authority(
@@ -2847,21 +2844,6 @@ def test_prepared_authority_accepts_only_inventory_owned_structural_stop_coordin
     source_inventory = replace(
         prepared.source_inventory,
         blocks=(*prepared.source_inventory.blocks, stop_row),
-        inventory_digest=semantic_graph_inventory_digest(
-            prepared.source_inventory.phase,
-            prepared.source_inventory.graph_fingerprint,
-            prepared.source_inventory.generation,
-            (*prepared.source_inventory.blocks, stop_row),
-            prepared.source_inventory.subjects,
-            prepared.source_inventory.bindings,
-            prepared.source_inventory.effects,
-            prepared.source_inventory.terminals,
-            prepared.source_inventory.topology,
-            prepared.source_inventory.reachable_serials,
-            prepared.source_inventory.entry_serial,
-            prepared.source_inventory.source_subject_ids,
-            prepared.source_inventory.function_ea,
-        ),
     )
     owning_plan = replace(
         plan,
@@ -2887,21 +2869,6 @@ def test_prepared_authority_accepts_only_inventory_owned_structural_stop_coordin
         replace(
             prepared.source_inventory,
             blocks=malformed_blocks,
-            inventory_digest=semantic_graph_inventory_digest(
-                prepared.source_inventory.phase,
-                prepared.source_inventory.graph_fingerprint,
-                prepared.source_inventory.generation,
-                malformed_blocks,
-                prepared.source_inventory.subjects,
-                prepared.source_inventory.bindings,
-                prepared.source_inventory.effects,
-                prepared.source_inventory.terminals,
-                prepared.source_inventory.topology,
-                prepared.source_inventory.reachable_serials,
-                prepared.source_inventory.entry_serial,
-                prepared.source_inventory.source_subject_ids,
-                prepared.source_inventory.function_ea,
-            ),
         )
 
 
@@ -2959,9 +2926,6 @@ def test_redirect_lineage_retains_exact_unowned_structural_stop_preimage():
     from d810.ir.flowgraph import BlockKind
     from d810.transforms.cfg_transaction import LogicalBlockRef
     from d810.transforms.unflatten_authority import model, transaction_api
-    from d810.transforms.unflatten_authority.ids import (
-        semantic_graph_inventory_digest,
-    )
 
     fixture, source, plan, projected, gates = _c1_direct_preparation_case()
     prepared = transaction_api.prepare_unflatten_authority(
@@ -2990,21 +2954,6 @@ def test_redirect_lineage_retains_exact_unowned_structural_stop_preimage():
     source_inventory = replace(
         source_inventory,
         blocks=blocks,
-        inventory_digest=semantic_graph_inventory_digest(
-            source_inventory.phase,
-            source_inventory.graph_fingerprint,
-            source_inventory.generation,
-            blocks,
-            source_inventory.subjects,
-            source_inventory.bindings,
-            source_inventory.effects,
-            source_inventory.terminals,
-            source_inventory.topology,
-            source_inventory.reachable_serials,
-            source_inventory.entry_serial,
-            source_inventory.source_subject_ids,
-            source_inventory.function_ea,
-        ),
     )
     redirect = plan.steps[0]
     assert type(redirect) is PatchRedirectGoto
@@ -4129,16 +4078,8 @@ def test_public_prepare_rejects_reminted_forecast_function_ea_drift() -> None:
     forecast = plan.unflatten_proposal.corridor_coverage_forecast
     assert forecast is not None and source.func_ea == 0x7000
     wrong_function_ea = 0x8000
-    reminted_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
-        wrong_function_ea, forecast.source_native_key, forecast.source_generation,
-        forecast.dispatcher_ref, forecast.dispatcher_anchor_ea, forecast.paths,
-        forecast.covered_path_ids, forecast.residual_path_ids,
-        forecast.enumeration_complete, forecast.semantic_exclusion_digests,
-        forecast.semantic_exclusions, forecast.semantic_exclusion_path_ids,
-    ))
     reminted = replace(
-        forecast, function_ea=wrong_function_ea, forecast_id=reminted_id,
+        forecast, function_ea=wrong_function_ea, 
     )
     proposal = replace(
         plan.unflatten_proposal, corridor_coverage_forecast=reminted,
@@ -4294,7 +4235,6 @@ def test_derived_detached_authority_reuses_projected_source_across_observation()
     from d810.transforms.unflatten_authority.ids import (
         _claim_factory,
         _subject_factory,
-        semantic_graph_inventory_digest,
     )
     from d810.transforms.unflatten_authority.proposal import (
         canonical_redirect_manifest,
@@ -4348,16 +4288,10 @@ def test_derived_detached_authority_reuses_projected_source_across_observation()
             *inventory.source_subject_ids,
             *(subject.subject_id for subject in added_subjects),
         }))
-        digest = semantic_graph_inventory_digest(
-            inventory.phase, inventory.graph_fingerprint, inventory.generation,
-            inventory.blocks, subjects, bindings, inventory.effects,
-            inventory.terminals, inventory.topology, inventory.reachable_serials,
-            inventory.entry_serial, source_subject_ids, inventory.function_ea,
-        )
         return model.SemanticGraphInventory(
             inventory.phase, inventory.graph_fingerprint, inventory.generation,
             inventory.blocks, subjects, bindings, inventory.effects,
-            inventory.terminals, inventory.topology, digest,
+            inventory.terminals, inventory.topology, 
             inventory.reachable_serials, inventory.entry_serial,
             source_subject_ids, inventory.function_ea,
         )
@@ -4412,7 +4346,7 @@ def test_derived_detached_authority_reuses_projected_source_across_observation()
         (), True, (), (), (),
     ))
     forecast = model.CorridorCoverageForecast(
-        forecast_id, base.plan_id, source.function_ea, catalog.native_key,
+        base.plan_id, source.function_ea, catalog.native_key,
         source.generation, dispatcher_ref, by_ref[dispatcher_ref].anchor_ea,
         (path,), (path_id,), (), True, (), (), (),
     )
@@ -4509,16 +4443,10 @@ def test_derived_detached_authority_reuses_projected_source_across_observation()
         source_subject_ids = tuple(sorted(
             (*inventory.source_subject_ids, *(subject.subject_id for subject in added)),
         ))
-        digest = semantic_graph_inventory_digest(
-            inventory.phase, inventory.graph_fingerprint, inventory.generation,
-            inventory.blocks, subjects, bindings, inventory.effects,
-            inventory.terminals, inventory.topology, inventory.reachable_serials,
-            inventory.entry_serial, source_subject_ids, inventory.function_ea,
-        )
         return model.SemanticGraphInventory(
             inventory.phase, inventory.graph_fingerprint, inventory.generation,
             inventory.blocks, subjects, bindings, inventory.effects,
-            inventory.terminals, inventory.topology, digest,
+            inventory.terminals, inventory.topology, 
             inventory.reachable_serials, inventory.entry_serial,
             source_subject_ids, inventory.function_ea,
         )
@@ -5964,7 +5892,6 @@ def test_local_alias_source_coordinate_uses_catalog_binding_not_route_binding() 
     """
     from d810.transforms.unflatten_authority.ids import (
         _subject_factory,
-        semantic_graph_inventory_digest,
     )
 
     _authority, plan, source_inventory, _projected, _facts, _attempt = (
@@ -6023,23 +5950,6 @@ def test_local_alias_source_coordinate_uses_catalog_binding_not_route_binding() 
         subjects=subjects,
         bindings=bindings,
         source_subject_ids=source_subject_ids,
-        inventory_digest=semantic_graph_inventory_digest(
-            source_inventory.phase,
-            source_inventory.graph_fingerprint,
-            source_inventory.generation,
-            source_inventory.blocks,
-            subjects,
-            bindings,
-            source_inventory.effects,
-            source_inventory.terminals,
-            source_inventory.topology,
-            source_inventory.reachable_serials,
-            source_inventory.entry_serial,
-            source_subject_ids,
-            source_inventory.function_ea,
-            source_inventory.observed_route_topology_occurrences,
-            source_inventory.observed_lowered_conditional_topology_occurrences,
-        ),
     )
     model.validate_semantic_graph_inventory(source_with_route_local_binding)
 

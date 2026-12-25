@@ -54,10 +54,7 @@ from .ids import (
     source_route_authority_id,
     projected_route_realization_id,
     projected_route_realization_row_id,
-    route_realization_id,
     cloned_semantic_observation_digest,
-    cloned_semantic_instruction_origin_id,
-    cloned_semantic_prefix_id,
     raw_effect_gate_phase_fact_id,
     effect_site_coordinate_id,
     terminal_site_coordinate_id,
@@ -1143,8 +1140,9 @@ def _site_binding_mint(
     value = object.__new__(cls)
     for name, item in values.items():
         stage_unpublished_field(value, name, item)
-    stage_unpublished_field(value, identity_name, "sha256:" + "0" * 64)
-    stage_unpublished_field(value, identity_name, _site_binding_identity(value))
+    if identity_name not in authority_ids._LAZY_IDENTITY.get(cls, ()):
+        stage_unpublished_field(value, identity_name, "sha256:" + "0" * 64)
+        stage_unpublished_field(value, identity_name, _site_binding_identity(value))
     value.__post_init__()
     identity = getattr(value, identity_name)
     if _batch is not None:
@@ -7062,10 +7060,6 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                         "feeder": feeder,
                         "selected_target": selected,
                         "discarded_target": discarded,
-                        "relation_id": route_realization_id((
-                            "folded_conditional", feeder,
-                            selected, discarded,
-                        )),
                     },
                     "relation_id",
                 )
@@ -7279,14 +7273,13 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                         observation_digest = cloned_semantic_observation_digest(source_observation)
                         origin_source = model.AnchoredBlockRef(source_corridor_ref, source_row_corridor.anchor_ea)
                         origin_clone = model.AnchoredBlockRef(clone_ref, clone_row.anchor_ea)
-                        origin_preimage = ("cloned_semantic_instruction_origin", origin_source, origin_clone, ordinal, ordinal, source_observation.instruction_ea, observation_digest)
                         expected_origins.append((
                             model.ClonedSemanticInstructionOrigin.__name__,
                             origin_source, origin_clone, ordinal, ordinal,
                             source_observation.instruction_ea, observation_digest,
                         ))
                         prefixes_origins.append(_mint(model.ClonedSemanticInstructionOrigin, {
-                            "source_owner": origin_source, "clone_owner": origin_clone, "source_ordinal": ordinal, "projected_ordinal": ordinal, "instruction_ea": source_observation.instruction_ea, "observation_digest": observation_digest, "origin_id": cloned_semantic_instruction_origin_id(origin_preimage),
+                            "source_owner": origin_source, "clone_owner": origin_clone, "source_ordinal": ordinal, "projected_ordinal": ordinal, "instruction_ea": source_observation.instruction_ea, "observation_digest": observation_digest, 
                         }, "origin_id"))
                     creation = descriptor.new_block_spec_digests[index]
                     successor_ref = clone_refs[index + 1] if index + 1 < len(clone_refs) else new_ref
@@ -7299,9 +7292,8 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                         tuple(expected_origins), source_goto_ordinal,
                         len(clone_obs) - 1, prefix_successor, creation,
                     ))
-                    prefix_preimage = ("cloned_semantic_prefix", index, prefix_owner, prefix_clone, 0, prefix_length, tuple(prefixes_origins), source_goto_ordinal, len(clone_obs) - 1, prefix_successor, creation)
                     prefixes.append(_mint(model.ClonedSemanticPrefix, {
-                        "ordinal": index, "source_owner": prefix_owner, "clone_owner": prefix_clone, "source_start_ordinal": 0, "source_end_ordinal_exclusive": prefix_length, "instruction_origins": tuple(prefixes_origins), "source_trailing_goto_ordinal": source_goto_ordinal, "projected_synthetic_goto_ordinal": len(clone_obs) - 1, "projected_successor": prefix_successor, "creation_spec_row": creation, "prefix_id": cloned_semantic_prefix_id(prefix_preimage),
+                        "ordinal": index, "source_owner": prefix_owner, "clone_owner": prefix_clone, "source_start_ordinal": 0, "source_end_ordinal_exclusive": prefix_length, "instruction_origins": tuple(prefixes_origins), "source_trailing_goto_ordinal": source_goto_ordinal, "projected_synthetic_goto_ordinal": len(clone_obs) - 1, "projected_successor": prefix_successor, "creation_spec_row": creation, 
                     }, "prefix_id"))
                 anchored_predecessor = model.AnchoredBlockRef(
                     predecessor_ref,
@@ -7360,10 +7352,6 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                             "semantic_target": carrier_roles[5],
                             "semantic_prefixes": tuple(prefixes),
                             "creation_spec_digests": descriptor.new_block_spec_digests,
-                            "relation_id": route_realization_id((
-                                "cloned_carrier_route_corridor", *carrier_roles,
-                                tuple(prefixes), descriptor.new_block_spec_digests,
-                            )),
                         },
                         "relation_id",
                     )
@@ -7393,7 +7381,7 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                         descriptor.new_block_spec_digests,
                     )
                     corridor_relation = _mint(model.ClonedRouteCorridorRealization, {
-                        "predecessor": relation_refs[0], "proof_source": relation_refs[1], "descriptor_old_target": relation_refs[2], "terminal_continuation": relation_refs[3], "source_corridor": relation_refs[4], "cloned_corridor": relation_refs[5], "semantic_target": relation_refs[6], "semantic_prefixes": tuple(prefixes), "creation_spec_digests": descriptor.new_block_spec_digests, "relation_id": route_realization_id(("cloned_route_corridor", *relation_refs[:3], relation_refs[3], relation_refs[4], relation_refs[5], relation_refs[6], tuple(prefixes), descriptor.new_block_spec_digests)),
+                        "predecessor": relation_refs[0], "proof_source": relation_refs[1], "descriptor_old_target": relation_refs[2], "terminal_continuation": relation_refs[3], "source_corridor": relation_refs[4], "cloned_corridor": relation_refs[5], "semantic_target": relation_refs[6], "semantic_prefixes": tuple(prefixes), "creation_spec_digests": descriptor.new_block_spec_digests, 
                     }, "relation_id")
                 expected_projected_targets = (descriptor.owner_refs[0],)
             if descriptor.step_kind is PatchStepKind.REDIRECT_BRANCH:
@@ -7553,7 +7541,6 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                         "untouched_conditional_arm": untouched, "helper": helper,
                         "semantic_target": semantic,
                         "creation_spec_digests": descriptor.new_block_spec_digests,
-                        "relation_id": route_realization_id(("branch_fallthrough_helper", feeder_ref, fallthrough, untouched, helper, semantic, descriptor.new_block_spec_digests)),
                     }, "relation_id")
                     expected_projected_targets = (helper_serial, untouched_projected_serial)
                 else:
@@ -7584,7 +7571,6 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                     branch_relation = _mint(model.TwoArmDirectBranchRouteRealization, {
                         "feeder": feeder_ref, "source_rewritten_arm": source_arm,
                         "projected_replacement_arm": projected_arm, "untouched_arm": untouched,
-                        "relation_id": route_realization_id(("two_arm_direct_branch", feeder_ref, source_arm, projected_arm, untouched)),
                     }, "relation_id")
             if descriptor.step_kind is PatchStepKind.LOWER_CONDITIONAL:
                 active_stage = model.RouteRealizationFailureStage.PLAN_STEP_CORRELATION
@@ -7688,8 +7674,7 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                 )
                 lower_relation = _mint(
                     model.LoweredConditionalRouteRealization,
-                    {"feeder": feeder_ref, "proof_source": proof_ref, "old_target": proof_ref, "arms": arms,
-                     "relation_id": route_realization_id(("lowered_conditional", feeder_ref, proof_ref, proof_ref, arms))},
+                    {"feeder": feeder_ref, "proof_source": proof_ref, "old_target": proof_ref, "arms": arms},
                     "relation_id",
                 )
             if descriptor.step_kind is PatchStepKind.CONDITIONAL_REDIRECT:
@@ -7837,11 +7822,6 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                         "fallthrough_helper": helper_ref,
                         "arms": arms,
                         "creation_spec_digests": descriptor.new_block_spec_digests,
-                        "relation_id": route_realization_id((
-                            "cloned_conditional", feeder_ref, proof_ref, proof_ref,
-                            replacement_ref, helper_ref, arms,
-                            descriptor.new_block_spec_digests,
-                        )),
                     },
                     "relation_id",
                 )
@@ -7986,13 +7966,6 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                             "shared_feeder": old_anchor_ref,
                             "comparison_entry": comparison_anchor_ref,
                             "semantic_target": new_anchor_ref,
-                            "relation_id": route_realization_id((
-                                "shared_carrier_source_bypass",
-                                feeder_anchor_ref,
-                                old_anchor_ref,
-                                comparison_anchor_ref,
-                                new_anchor_ref,
-                            )),
                         },
                         "relation_id",
                     )
@@ -8022,13 +7995,6 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                             "delivery_owner": feeder_anchor_ref,
                             "old_target": old_anchor_ref,
                             "new_target": new_anchor_ref,
-                            "relation_id": route_realization_id((
-                                "retained_prefix",
-                                proof_source_anchor_ref,
-                                feeder_anchor_ref,
-                                old_anchor_ref,
-                                new_anchor_ref,
-                            )),
                         },
                         "relation_id",
                     )
@@ -8043,9 +8009,6 @@ def _legacy_structural_projected_routes(*, source_authority: model.SourceBoundRo
                             "feeder": feeder_anchor_ref,
                             "old_target": old_anchor_ref,
                             "new_target": new_anchor_ref,
-                            "relation_id": route_realization_id(
-                                ("direct", feeder_anchor_ref, old_anchor_ref, new_anchor_ref)
-                            ),
                         },
                         "relation_id",
                     )
@@ -9553,7 +9516,6 @@ def _make_route_kernels():
                 "authority_id": authority_id, "attempt_id": attempt_id,
                 "relation_id": relation.relation_id, "site_phase_result_id": site_phase.result_id,
                 "effect_result_ids": effect_ids, "terminal_result_ids": terminal_ids,
-                "preservation_id": "sha256:" + "0" * 64,
             }, "preservation_id", _batch=publication_batch)
             fact = subset.relation_draft.facts[0]
             rows.append(mint(model.ProjectedRouteRealizationRow, {
