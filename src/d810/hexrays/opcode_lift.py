@@ -36,6 +36,19 @@ def opcode_value(name: str) -> int | None:
     return int(value)
 
 
+def _names_by_opcode() -> dict[int, str]:
+    """Map each opcode to the first known name that has its value."""
+    names: dict[int, str] = {}
+    for name in _KNOWN_OPCODE_NAMES:
+        value = opcode_value(name)
+        if value is not None:
+            names.setdefault(value, name)
+    return names
+
+
+_NAME_BY_OPCODE = _names_by_opcode()
+
+
 def is_hexrays_opcode(opcode: int, name: str) -> bool:
     value = opcode_value(name)
     return value is not None and int(opcode) == value
@@ -48,11 +61,7 @@ def opcode_name(opcode: int) -> str | None:
     integer remains available in attrs.
     """
 
-    opcode_int = int(opcode)
-    for name in _KNOWN_OPCODE_NAMES:
-        if opcode_value(name) == opcode_int:
-            return name
-    return None
+    return _NAME_BY_OPCODE.get(int(opcode))
 
 
 def raw_opcode_attrs(opcode: int) -> dict[str, object]:

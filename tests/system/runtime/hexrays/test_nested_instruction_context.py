@@ -245,9 +245,11 @@ class TestNativeNestedInstructionTraversal:
 
     def test_for_all_insns_binds_and_restores_owner_anchor(self, libobfuscated_setup):
         import ida_hexrays
-        import idc
 
-        from tests.system.runtime.conftest import gen_microcode_at_maturity
+        from tests.system.runtime.conftest import (
+            gen_microcode_at_maturity,
+            get_func_ea,
+        )
 
         from d810.hexrays.hooks.optinsn_adapter import (
             InstructionOptimizerManager,
@@ -297,7 +299,7 @@ class TestNativeNestedInstructionTraversal:
 
         capture = _NativeCaptureManager()
         visitor = InstructionVisitorManager(capture)
-        source_ea = idc.get_name_ea_simple("test_cst_simplification")
+        source_ea = get_func_ea("test_cst_simplification")
         mba = gen_microcode_at_maturity(source_ea, ida_hexrays.MMAT_LOCOPT)
         assert mba is not None
         block = mba.get_mblock(0)

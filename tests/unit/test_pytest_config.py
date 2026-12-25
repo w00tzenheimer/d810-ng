@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import ast
+import logging
 import os
 import pathlib
 import subprocess
 import sys
 import types
 from pathlib import Path
+
+import pytest
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -215,3 +218,18 @@ def test_system_ci_uses_ida94_arm64_runner_and_tracked_harness() -> None:
     assert "idapro-9.2" not in system_jobs
     assert "docker compose run" not in system_jobs
     assert "--enable-llvm-opt" not in system_jobs
+
+
+def test_caplog_sees_d810_messages_after_d810_logging_is_set_up(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Test order must not decide whether a message is captured."""
+
+    d810_logger = logging.getLogger("d810")
+    monkeypatch.setattr(d810_logger, "propagate", False)
+    caplog = request.getfixturevalue("caplog")
+
+    with caplog.at_level("INFO", logger="d810"):
+        d810_logger.info("one message")
+
+    assert caplog.messages == ["one message"]

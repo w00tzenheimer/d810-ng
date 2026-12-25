@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -2021,7 +2020,7 @@ def test_postpublication_coverage_lookup_scales_linearly(monkeypatch) -> None:
     projection = _projection(plan)
     observation = _published_observation(plan)
     postcondition = FragmentValidationPostcondition.IDENTITY_OWNERSHIP
-    bulk_count = 10_000
+    bulk_count = 2_000
     bulk_outcomes = tuple(
         FragmentValidationOutcome(
             postcondition=postcondition,
@@ -2042,12 +2041,27 @@ def test_postpublication_coverage_lookup_scales_linearly(monkeypatch) -> None:
         lambda _plan, _projection: required,
     )
 
-    started = time.perf_counter()
-    result = validate_published_fragment_observation(plan, observation, projection)
-    elapsed = time.perf_counter() - started
+    stored_subject = FragmentValidationOutcome.subject_id
+    reads = 0
 
-    assert result.passed, result.failures
-    assert elapsed < 1.0, f"coverage lookup took {elapsed:.3f}s"
+    def counted_subject(outcome: FragmentValidationOutcome) -> str:
+        nonlocal reads
+        reads += 1
+        return stored_subject.__get__(outcome)
+
+    # The setter keeps new outcomes working while reads are counted.
+    monkeypatch.setattr(
+        FragmentValidationOutcome,
+        "subject_id",
+        property(counted_subject, stored_subject.__set__),
+    )
+    result = validate_published_fragment_observation(plan, observation, projection)
+    passed = result.passed
+    total_reads = reads
+
+    assert passed, result.failures
+    # A scan per required outcome would read about two million subjects.
+    assert bulk_count <= total_reads <= 20 * bulk_count
 
 
 def test_postpublication_rejects_missing_root_authority() -> None:

@@ -65,13 +65,14 @@ def _topology_relations_for_inventory(
 
     by_serial = {item.serial: item for item in inventory.blocks}
     subject_by_serial: dict[int, tuple[model.SemanticSubjectRef, ...]] = defaultdict(tuple)
+    inventory_serial_by_ref = inventory.serial_by_ref
     for subject in inventory.subjects:
         if (
             subject.role in topology_roles
             and subject.block_ref is not None
-            and subject.block_ref in inventory.serial_by_ref
+            and subject.block_ref in inventory_serial_by_ref
         ):
-            serial = inventory.serial_by_ref[subject.block_ref]
+            serial = inventory_serial_by_ref[subject.block_ref]
             subject_by_serial[serial] = (*subject_by_serial[serial], subject)
     rows: dict[
         tuple[int, int],
@@ -198,23 +199,24 @@ def _derive_observed_branch_helper_elisions(
     )
     if len({row.relation.relation_id for row in branch_rows}) != len(branch_rows):
         return ()
+    observed_serial_by_ref = observed.serial_by_ref
     missing_helper_relation_ids = {
         row.relation.relation_id
         for row in branch_rows
-        if row.relation.helper.ref not in observed.serial_by_ref
+        if row.relation.helper.ref not in observed_serial_by_ref
         or not any(subject.block_ref == row.relation.helper.ref for subject in observed.subjects)
     }
     # A helper cannot be half-present.  A present helper remains ordinary
     # observed topology; only a wholly absent helper can enter this exact fold.
     if any(
-        (row.relation.helper.ref in observed.serial_by_ref)
+        (row.relation.helper.ref in observed_serial_by_ref)
         != any(subject.block_ref == row.relation.helper.ref for subject in observed.subjects)
         for row in branch_rows
     ):
         return ()
     for row in branch_rows:
         relation = row.relation
-        if relation.helper.ref not in observed.serial_by_ref:
+        if relation.helper.ref not in observed_serial_by_ref:
             continue
         required = (
             relation.feeder.ref,
@@ -222,10 +224,10 @@ def _derive_observed_branch_helper_elisions(
             relation.untouched_conditional_arm.ref,
             relation.semantic_target.ref,
         )
-        if any(ref not in observed.serial_by_ref for ref in required):
+        if any(ref not in observed_serial_by_ref for ref in required):
             return ()
         feeder, helper, untouched, target = (
-            observed.serial_by_ref[ref] for ref in required
+            observed_serial_by_ref[ref] for ref in required
         )
         if (
             refs(observed_rows, observed_ref_by_serial, feeder, "successor_serials")
@@ -243,6 +245,7 @@ def _derive_observed_branch_helper_elisions(
             return ()
 
     results: list[_ObservedBranchHelperElision] = []
+    projected_serial_by_ref = projected.serial_by_ref
     for row in branch_rows:
         relation = row.relation
         if type(relation) is not model.BranchFallthroughHelperRouteRealization:
@@ -252,7 +255,7 @@ def _derive_observed_branch_helper_elisions(
         if (
             len(creation_digests) != 1
             or helper_digest is None
-            or relation.helper.ref in observed.serial_by_ref
+            or relation.helper.ref in observed_serial_by_ref
             or any(subject.block_ref == relation.helper.ref for subject in observed.subjects)
         ):
             continue
@@ -287,20 +290,20 @@ def _derive_observed_branch_helper_elisions(
             relation.untouched_conditional_arm.ref,
             relation.semantic_target.ref,
         )
-        if any(ref not in projected.serial_by_ref for ref in route_refs):
+        if any(ref not in projected_serial_by_ref for ref in route_refs):
             continue
         feeder_serial, helper_serial, untouched_serial, target_serial = (
-            projected.serial_by_ref[ref] for ref in route_refs
+            projected_serial_by_ref[ref] for ref in route_refs
         )
-        if any(ref not in observed.serial_by_ref for ref in (
+        if any(ref not in observed_serial_by_ref for ref in (
             relation.feeder.ref,
             relation.untouched_conditional_arm.ref,
             relation.semantic_target.ref,
         )):
             continue
-        observed_feeder = observed.serial_by_ref[relation.feeder.ref]
-        observed_untouched = observed.serial_by_ref[relation.untouched_conditional_arm.ref]
-        observed_target = observed.serial_by_ref[relation.semantic_target.ref]
+        observed_feeder = observed_serial_by_ref[relation.feeder.ref]
+        observed_untouched = observed_serial_by_ref[relation.untouched_conditional_arm.ref]
+        observed_target = observed_serial_by_ref[relation.semantic_target.ref]
         if (
             refs(projected_rows, projected_ref_by_serial, feeder_serial, "successor_serials")
             != (relation.helper.ref, relation.untouched_conditional_arm.ref)
@@ -3091,6 +3094,7 @@ def _evaluator_fact_evidence(
             ):
                 return model.StructuralDisposition.PRESERVED, (candidates[0].subject.subject_id,), tuple(sorted(source_origins)), (subject.subject_id,)
         return model.StructuralDisposition.UNACCOUNTED_LOSS, (), (), (subject.subject_id,)
+    source_serial_by_ref = source.serial_by_ref
     for exact_claim in inputs.claims:
         if type(exact_claim) is not model.ExactInfeasibleEffectClaim:
             continue
@@ -3098,7 +3102,7 @@ def _evaluator_fact_evidence(
             correlation = producer_api.validate_exact_effect_claim_semantics(
                 proposal=inputs.proposal,
                 claim=exact_claim,
-                source_serial_by_ref=source.serial_by_ref,
+                source_serial_by_ref=source_serial_by_ref,
             )
         except (TypeError, ValueError):
             correlation = None

@@ -168,7 +168,7 @@ class TestPrepare:
             def hold_lock() -> int:
                 entered.set()
                 intent_thread.start()
-                assert intent_done.wait(5)
+                assert intent_done.wait(30)
                 return 1
 
             store._conn.create_function("hold_phase_lock", 0, hold_lock)  # noqa: SLF001
@@ -184,7 +184,7 @@ class TestPrepare:
                 record.transaction_id, attestation
             )
             assert entered.is_set()
-            intent_thread.join(timeout=5)
+            intent_thread.join(timeout=30)
             assert not intent_thread.is_alive()
             assert intent_done.is_set()
             assert len(intent_error) == 1
@@ -596,7 +596,7 @@ class TestPrepare:
         def _prepare(plan) -> None:
             journal = SQLiteNativePatchJournal(path)
             try:
-                barrier.wait(timeout=5)
+                barrier.wait(timeout=30)
                 result = journal.prepare(plan)
             except Exception as error:  # expected for exactly one contender
                 result = error

@@ -25,6 +25,7 @@ from d810.core.provider_phase import (
 )
 from d810.core.settings import get_settings
 from d810.core.typing import Any, Callable, Protocol, runtime_checkable
+from d810.ir.insn_projection import shared_block_projections
 from d810.ir.maturity import IRMaturity, IR_MATURITY_ORDER
 from d810.analyses.fact_collection_context import FactCollectionContext
 from d810.analyses.value_flow.model import (
@@ -1415,6 +1416,7 @@ class PreanalysisFactRuntime:
                 phase=context.phase,
             )
 
+    @shared_block_projections()
     def capture(
         self,
         target: Any,

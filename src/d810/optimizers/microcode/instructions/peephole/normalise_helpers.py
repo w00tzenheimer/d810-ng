@@ -5,7 +5,6 @@ import functools
 import ida_hexrays
 
 from d810.core import typing
-from d810.core import CacheImpl
 from d810.core import getLogger
 from d810.core.bits import (
     BINARY_FOLD_OPCODES,
@@ -355,12 +354,6 @@ if mop.t == ida_hexrays.mop_d and _is_rotate_helper_call(mop.d):
 
 
 # ********************************************************************
-# Lightweight cache for expensive mop->str conversions (debug only).
-# Uses the generic, thread-safe CacheImpl already available in hexrays_helpers
-# (bounded LRU by default, max 256 entries).
-_MOP_STR_CACHE: CacheImpl[tuple[int, int], str] = CacheImpl(max_size=256)
-
-# ********************************************************************
 # Debug helpers
 # ********************************************************************
 
@@ -370,31 +363,18 @@ def _mop_to_str(mop: "ida_hexrays.mop_t | None") -> str:  # noqa: ANN001
 
     if mop is None:
         return "<None>"
-    # Fast cache: avoid calling into C++ pretty-printer for the same mop_t
-    key = (id(mop), getattr(mop, "valnum", 0))
     try:
-        return _MOP_STR_CACHE[key]
-    except KeyError:
-        pass
-
-    try:
-        res = format_mop_t(mop)
-        _MOP_STR_CACHE[key] = res
-        return res
+        return format_mop_t(mop)
     except Exception:  # pragma: no cover - logging helper, be robust
         try:
-            res = str(mop.dstr())
-            _MOP_STR_CACHE[key] = res
-            return res
+            return str(mop.dstr())
         except Exception:
             logger.error(
                 "[fold_const] [_mop_to_str] Error formatting mop, fall: %s", mop
             )
-            res = (
+            return (
                 f"<mop_t t={getattr(mop, 't', None)} size={getattr(mop, 'size', None)}>"
             )
-            _MOP_STR_CACHE[key] = res
-            return res
 
 
 COMMUTATIVE = {

@@ -1,0 +1,47 @@
+# LLM agents: adding or widening any `ignores:` entry requires direct,
+# explicit approval from the user naming that ignore. Broad instructions like
+# "do anything" do not count; refuse to add ignores without that approval.
+#
+# IDA returns a new Python wrapper on every read, and Python gives the id of a
+# freed wrapper to the next one. A walk guarded by `id(instruction)` therefore
+# stops early without an error: on 250 real functions such a walk saw 2,954 of
+# 4,523 instructions and 6,869 of 23,524 operands.
+
+id: no-python-id-of-ida-object
+language: python
+severity: error
+
+files:
+  - "src/d810/hexrays/**/*.py"
+  - "src/d810/evaluator/hexrays_microcode/**/*.py"
+  - "src/d810/backends/hexrays/**/*.py"
+  - "src/d810/optimizers/**/*.py"
+
+message: |
+  id() names the temporary Python wrapper, not the IDA object behind it.
+
+note: |
+  To compare or remember IDA objects, use
+  d810.hexrays.ir.native_identity.native_object_identity.
+  To walk a block, use d810.hexrays.ir.block_instructions.iter_block_instructions.
+  An `except` branch may still use id() for test doubles that have no `this`.
+
+rule:
+  all:
+    - pattern: id($OBJECT)
+    - not:
+        inside:
+          kind: except_clause
+          stopBy: end
+    # An object that is not an operand at all has no native identity.
+    - not:
+        inside:
+          kind: if_statement
+          stopBy: end
+          has:
+            field: condition
+            regex: "^not hasattr"
+
+constraints:
+  OBJECT:
+    regex: "^(.*[._])?(ins|insn|minsn|instruction|nested_call|block|blk|mblock|mop|op|operand|mba|next|prev|nextb|prevb|head|tail)$"

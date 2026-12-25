@@ -475,7 +475,7 @@ if ! XHOST_OUTPUT="$("$XHOST_BIN" 2>&1)"; then
   xquartz_recovery
   fail "XQuartz is not accepting xhost queries"
 fi
-if ! printf '%s\n' "$XHOST_OUTPUT" | grep -Eq '^(INET|INET6):localhost$'; then
+if ! grep -Eq '^(INET|INET6):localhost$' <<<"$XHOST_OUTPUT"; then
   xquartz_recovery
   fail "XQuartz localhost is not authorized"
 fi

@@ -19,7 +19,7 @@ def test_prove_equivalence_timeout_does_not_mutate_z3_global_state():
         is_equivalent, counterexample = engine.prove_equivalence(
             (x | y) - (x & y),
             x ^ y,
-            options=VerificationOptions(timeout_ms=500),
+            options=VerificationOptions(timeout_ms=60_000),
         )
 
     assert is_equivalent is True

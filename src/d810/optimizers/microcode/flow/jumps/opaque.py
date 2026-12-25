@@ -2,6 +2,7 @@ import re
 
 import ida_hexrays
 
+from d810.hexrays.ir.native_identity import native_object_identity
 from d810.evaluator.evaluators import evaluate_concrete
 from d810.core.bits import unsigned_to_signed
 from d810.hexrays.expr.ast import AstConstant, AstLeaf, AstNode
@@ -734,7 +735,7 @@ def _serialize_mop_key(mop) -> str:
     if rendered:
         return _SSA_TAG_RE.sub("", rendered)
     # Without the renderer separate leaves cannot match, which is conservative.
-    return f"@{id(mop):x}"
+    return f"@{native_object_identity(mop).value:x}"
 
 
 def _affine_extract(

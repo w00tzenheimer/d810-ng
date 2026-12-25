@@ -29,6 +29,11 @@ from d810.mba.verifier import VerificationOptions, verify_transformation
 
 
 CERTIFICATION_WIDTHS = (8, 16, 32, 64)
+# Bounds the proof by solver work, so load cannot change which rule is found.
+# The hardest proof in the tests needs about 5.3 million units.
+CERTIFICATION_RESOURCE_LIMIT = 20_000_000
+# Only for a solver that hangs without using up its work limit.
+CERTIFICATION_BACKSTOP_MS = 120_000
 _SYNTHESIZED_UNARY = ("bnot", "neg")
 _SYNTHESIZED_BINARY = ("and", "or", "xor", "add", "sub", "mul")
 _ALL_ONES = object()
@@ -841,7 +846,11 @@ def certify_terms(
             verdict, counterexample = verify(
                 pattern_expr,
                 replacement_expr,
-                options=VerificationOptions(bit_width=width, timeout_ms=5_000),
+                options=VerificationOptions(
+                    bit_width=width,
+                    timeout_ms=CERTIFICATION_BACKSTOP_MS,
+                    resource_limit=CERTIFICATION_RESOURCE_LIMIT,
+                ),
             )
             elapsed = (time.monotonic() - started) * 1000.0
             receipts.append(ProofReceipt(width, verdict is True and counterexample is None, elapsed, counterexample))

@@ -1,0 +1,21 @@
+id: no-python-id-of-ida-object
+
+valid:
+  - seen.add(native_object_identity(instruction))
+  - seen.add(id(rule))
+  - |
+    try:
+        identity = int(instruction.this)
+    except AttributeError:
+        identity = id(instruction)
+  - |
+    if not hasattr(op, "t"):
+        key = f"invalid:{id(op)}"
+
+invalid:
+  - seen.add(id(instruction))
+  - key = (id(mba), int(mba.maturity))
+  - seen.add(id(block.tail))
+  - |
+    while instruction is not None and id(instruction) not in seen:
+        instruction = instruction.next

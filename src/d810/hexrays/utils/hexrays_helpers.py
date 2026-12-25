@@ -724,49 +724,6 @@ class UseDefFlags(enum.IntEnum):
 # the way ``ChainSimplification.get_simplified_non_constant`` does.
 
 
-def _mop_cache_key(op: ida_hexrays.mop_t) -> str:
-    """Stable, cheap key for caching equality checks without using dstr()."""
-    t = op.t
-    sz = op.size
-    # Constants: include value
-    if t == ida_hexrays.mop_n:
-        try:
-            return f"n:{sz}:{op.nnn.value}"
-        except Exception:
-            return f"n:{sz}:?"
-    # Global address
-    if t == ida_hexrays.mop_v:
-        try:
-            return f"v:{sz}:{op.g}"
-        except Exception:
-            return f"v:{sz}:?"
-    # Symbolic reference; prefer start_ea when available (exclude stkvars)
-    if t == ida_hexrays.mop_S:
-        start_ea = getattr(op.s, "start_ea", None)
-        if start_ea is not None:
-            return f"S:{sz}:{start_ea}"
-        off = getattr(op.s, "off", -1)
-        return f"Sstk:{sz}:{off}"
-    # Nested instruction: use opcode + identity of the inner instruction
-    if t == ida_hexrays.mop_d and op.d is not None:
-        try:
-            return f"d:{sz}:{op.d.opcode}:{id(op.d)}"
-        except Exception:
-            return f"d:{sz}:{id(op)}"
-    # Register
-    if t == ida_hexrays.mop_r:
-        return f"r:{sz}:{getattr(op, 'r', '?')}"
-    # Memory b form: capture base type; avoid non-existent fields access
-    if t == ida_hexrays.mop_b:
-        bt = getattr(op.b, "t", -1)
-        return f"b:{sz}:{bt}:{id(op)}"
-    # Pair
-    if t == ida_hexrays.mop_p:
-        return f"p:{sz}:{id(op)}"
-    # Fallback to type+size+identity
-    return f"{t}:{sz}:{id(op)}"
-
-
 def mop_quick_key_ignore_size(op: ida_hexrays.mop_t) -> str:
     """Cheap signature for grouping operands under ignore-size equality.
 

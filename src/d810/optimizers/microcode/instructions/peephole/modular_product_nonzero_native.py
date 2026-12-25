@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import ida_hexrays
 import ida_typeinf
 
+from d810.hexrays.ir.block_instructions import iter_block_instructions
 from d810.core.pass_ids import PassId
 from d810.hexrays.mutation.block_instruction_commit import (
     BlockInstructionAnchor,
@@ -217,16 +218,7 @@ class _ModularProductMaterializer:
 
 
 def _block_instructions(block: ida_hexrays.mblock_t) -> tuple[ida_hexrays.minsn_t, ...]:
-    instructions: list[ida_hexrays.minsn_t] = []
-    instruction = block.head
-    seen: set[int] = set()
-    while instruction is not None and id(instruction) not in seen:
-        seen.add(id(instruction))
-        instructions.append(instruction)
-        if instruction is block.tail:
-            break
-        instruction = instruction.next
-    return tuple(instructions)
+    return tuple(iter_block_instructions(block))
 
 
 class ModularProductNonzeroBlockRule(HostedBlockInstructionRule):

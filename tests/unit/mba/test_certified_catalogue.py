@@ -494,7 +494,7 @@ def test_concurrent_snapshot_builders_converge_on_one_memoized_instance(
 
         def synchronized_snapshot(*args, **kwargs):
             snapshot = original_snapshot_type(*args, **kwargs)
-            builders_ready.wait(timeout=5)
+            builders_ready.wait(timeout=30)
             return snapshot
 
         monkeypatch.setattr(

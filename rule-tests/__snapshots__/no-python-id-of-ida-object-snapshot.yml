@@ -1,0 +1,28 @@
+id: no-python-id-of-ida-object
+snapshots:
+  key = (id(mba), int(mba.maturity)):
+    labels:
+    - source: id(mba)
+      style: primary
+      start: 7
+      end: 14
+  seen.add(id(block.tail)):
+    labels:
+    - source: id(block.tail)
+      style: primary
+      start: 9
+      end: 23
+  seen.add(id(instruction)):
+    labels:
+    - source: id(instruction)
+      style: primary
+      start: 9
+      end: 24
+  ? |
+    while instruction is not None and id(instruction) not in seen:
+        instruction = instruction.next
+  : labels:
+    - source: id(instruction)
+      style: primary
+      start: 34
+      end: 49

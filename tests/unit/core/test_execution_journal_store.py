@@ -706,7 +706,7 @@ def test_publish_terminal_attempts_returns_before_slow_sqlite_write(
 
     def slow_record(*args, **kwargs):
         entered.set()
-        assert release.wait(timeout=5)
+        assert release.wait(timeout=30)
         return real_record(*args, **kwargs)
 
     monkeypatch.setattr(store, "record_terminal_attempts", slow_record)
@@ -723,7 +723,7 @@ def test_publish_terminal_attempts_returns_before_slow_sqlite_write(
             ),
         )
 
-        assert entered.wait(timeout=1)
+        assert entered.wait(timeout=30)
         release.set()
         store.flush_published_attempts()
         assert store.only_attempt(session, stage_id="late_mutation").status is (

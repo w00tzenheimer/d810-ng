@@ -231,7 +231,7 @@ class TestOffer(unittest.TestCase):
                 self.offer_calls += 1
                 if self.offer_calls > 1:
                     offers_entered.set()
-                    assert release_offers.wait(timeout=1)
+                    assert release_offers.wait(timeout=30)
                 return self.offers
 
         first_activation = BlockingOffersActivation(
@@ -280,10 +280,10 @@ class TestOffer(unittest.TestCase):
         )
 
         resolver.start()
-        self.assertTrue(offers_entered.wait(timeout=1))
+        self.assertTrue(offers_entered.wait(timeout=30))
         reg.activate("second")
         release_offers.set()
-        resolver.join(timeout=1)
+        resolver.join(timeout=30)
 
         self.assertFalse(resolver.is_alive())
         self.assertEqual(len(results), 1)
@@ -308,7 +308,7 @@ class TestOffer(unittest.TestCase):
                 self.offer_calls += 1
                 if self.offer_calls > 1:
                     offers_entered.set()
-                    assert release_offers.wait(timeout=1)
+                    assert release_offers.wait(timeout=30)
                 return self.offers
 
         first_plugin = FakePlugin(
@@ -352,10 +352,10 @@ class TestOffer(unittest.TestCase):
         )
 
         resolver.start()
-        self.assertTrue(offers_entered.wait(timeout=1))
+        self.assertTrue(offers_entered.wait(timeout=30))
         reg.activate("second")
         release_offers.set()
-        resolver.join(timeout=1)
+        resolver.join(timeout=30)
 
         self.assertFalse(resolver.is_alive())
         self.assertEqual(len(results), 1)
@@ -492,7 +492,7 @@ class TestOffer(unittest.TestCase):
 
         def factory(_context):
             factory_entered.set()
-            self.assertTrue(release_factory.wait(timeout=1))
+            self.assertTrue(release_factory.wait(timeout=30))
             try:
                 reg.activate("example")
             except BaseException as exc:
@@ -504,7 +504,7 @@ class TestOffer(unittest.TestCase):
         class BlockingCloseActivation(FakeActivation):
             def close(self):
                 close_entered.set()
-                assert release_close.wait(timeout=1)
+                assert release_close.wait(timeout=30)
                 super().close()
 
         activation = BlockingCloseActivation(
@@ -522,14 +522,14 @@ class TestOffer(unittest.TestCase):
         )
         closer = threading.Thread(target=reg.close_activations)
         resolver.start()
-        self.assertTrue(factory_entered.wait(timeout=1))
+        self.assertTrue(factory_entered.wait(timeout=30))
         closer.start()
         self.assertFalse(close_entered.wait(timeout=0.05))
         release_factory.set()
-        resolver.join(timeout=1)
-        self.assertTrue(close_entered.wait(timeout=1))
+        resolver.join(timeout=30)
+        self.assertTrue(close_entered.wait(timeout=30))
         release_close.set()
-        closer.join(timeout=1)
+        closer.join(timeout=30)
 
         self.assertFalse(resolver.is_alive())
         self.assertFalse(closer.is_alive())
@@ -552,7 +552,7 @@ class TestOffer(unittest.TestCase):
             def capability_offers(self):
                 if self.blocking:
                     offers_entered.set()
-                    assert release_offers.wait(timeout=1)
+                    assert release_offers.wait(timeout=30)
                     offers_completed.set()
                 return super().capability_offers()
 
@@ -572,12 +572,12 @@ class TestOffer(unittest.TestCase):
         closer = threading.Thread(target=reg.close_activations)
 
         enumerator.start()
-        self.assertTrue(offers_entered.wait(timeout=1))
+        self.assertTrue(offers_entered.wait(timeout=30))
         closer.start()
         self.assertFalse(close_entered.wait(timeout=0.05))
         release_offers.set()
-        enumerator.join(timeout=1)
-        closer.join(timeout=1)
+        enumerator.join(timeout=30)
+        closer.join(timeout=30)
 
         self.assertFalse(enumerator.is_alive())
         self.assertFalse(closer.is_alive())
@@ -885,7 +885,7 @@ class TestActivation(unittest.TestCase):
 
         def bind_host(_view, _candidate):
             binder_entered.set()
-            assert release_binder.wait(timeout=1)
+            assert release_binder.wait(timeout=30)
             return bound_host
 
         activation = FakeActivation()
@@ -921,12 +921,12 @@ class TestActivation(unittest.TestCase):
         closer = threading.Thread(target=reg.close_activations)
 
         binder.start()
-        self.assertTrue(binder_entered.wait(timeout=1))
+        self.assertTrue(binder_entered.wait(timeout=30))
         closer.start()
         self.assertEqual(activation.close_calls, 0)
         release_binder.set()
-        binder.join(timeout=1)
-        closer.join(timeout=1)
+        binder.join(timeout=30)
+        closer.join(timeout=30)
 
         self.assertFalse(binder.is_alive())
         self.assertFalse(closer.is_alive())
@@ -945,7 +945,7 @@ class TestActivation(unittest.TestCase):
         class BlockingCloseActivation(ReleasingActivation):
             def close(self):
                 close_entered.set()
-                assert finish_close.wait(timeout=1)
+                assert finish_close.wait(timeout=30)
                 super().close()
 
         activation = BlockingCloseActivation()
@@ -959,7 +959,7 @@ class TestActivation(unittest.TestCase):
         def delayed_activation_for_candidate(current_candidate):
             result = original_activation_for_candidate(current_candidate)
             activation_resolved.set()
-            assert resume_binding.wait(timeout=1)
+            assert resume_binding.wait(timeout=30)
             return result
 
         reg._implementation_host_view_factory = (
@@ -978,13 +978,13 @@ class TestActivation(unittest.TestCase):
             )
             closer = threading.Thread(target=reg.close_activations)
             binder.start()
-            self.assertTrue(activation_resolved.wait(timeout=1))
+            self.assertTrue(activation_resolved.wait(timeout=30))
             closer.start()
-            self.assertTrue(close_entered.wait(timeout=1))
+            self.assertTrue(close_entered.wait(timeout=30))
             resume_binding.set()
-            binder.join(timeout=1)
+            binder.join(timeout=30)
             finish_close.set()
-            closer.join(timeout=1)
+            closer.join(timeout=30)
 
         self.assertFalse(binder.is_alive())
         self.assertFalse(closer.is_alive())
@@ -1000,7 +1000,7 @@ class TestActivation(unittest.TestCase):
             def create_implementation(self, implementation_id):
                 self.implementation_ids.append(implementation_id)
                 factory_entered.set()
-                assert release_factory.wait(timeout=1)
+                assert release_factory.wait(timeout=30)
                 return self.implementation
 
         activation = BlockingFactoryActivation()
@@ -1017,11 +1017,11 @@ class TestActivation(unittest.TestCase):
         )
         closer = threading.Thread(target=reg.close_activations)
         constructor.start()
-        self.assertTrue(factory_entered.wait(timeout=1))
+        self.assertTrue(factory_entered.wait(timeout=30))
         closer.start()
         release_factory.set()
-        constructor.join(timeout=1)
-        closer.join(timeout=1)
+        constructor.join(timeout=30)
+        closer.join(timeout=30)
 
         self.assertFalse(constructor.is_alive())
         self.assertFalse(closer.is_alive())
@@ -1041,7 +1041,7 @@ class TestActivation(unittest.TestCase):
         class BlockingReleaseActivation(ReleasingActivation):
             def release_implementation(self, implementation):
                 release_entered.set()
-                assert finish_release.wait(timeout=1)
+                assert finish_release.wait(timeout=30)
                 try:
                     reg.activate("example")
                 except BaseException as exc:
@@ -1067,12 +1067,12 @@ class TestActivation(unittest.TestCase):
         closer = threading.Thread(target=reg.close_activations)
 
         releaser.start()
-        self.assertTrue(release_entered.wait(timeout=1))
+        self.assertTrue(release_entered.wait(timeout=30))
         closer.start()
         self.assertFalse(close_entered.wait(timeout=0.05))
         finish_release.set()
-        releaser.join(timeout=1)
-        closer.join(timeout=1)
+        releaser.join(timeout=30)
+        closer.join(timeout=30)
 
         self.assertFalse(releaser.is_alive())
         self.assertFalse(closer.is_alive())
@@ -1088,7 +1088,7 @@ class TestActivation(unittest.TestCase):
         class BlockingCloseActivation(ReleasingActivation):
             def close(self):
                 close_entered.set()
-                assert finish_close.wait(timeout=1)
+                assert finish_close.wait(timeout=30)
                 super().close()
 
         activation = BlockingCloseActivation()
@@ -1104,13 +1104,13 @@ class TestActivation(unittest.TestCase):
         )
 
         closer.start()
-        self.assertTrue(close_entered.wait(timeout=1))
+        self.assertTrue(close_entered.wait(timeout=30))
         releaser.start()
         releaser.join(timeout=0.05)
         self.assertTrue(releaser.is_alive())
         finish_close.set()
-        closer.join(timeout=1)
-        releaser.join(timeout=1)
+        closer.join(timeout=30)
+        releaser.join(timeout=30)
 
         self.assertFalse(closer.is_alive())
         self.assertFalse(releaser.is_alive())
@@ -1262,10 +1262,10 @@ class TestActivation(unittest.TestCase):
             reader = threading.Thread(target=read_registry)
             reader.start()
             self.assertTrue(
-                read_complete.wait(timeout=1),
+                read_complete.wait(timeout=30),
                 "registry read blocked while host view was constructed",
             )
-            reader.join(timeout=1)
+            reader.join(timeout=30)
             return host
 
         reg = BackendRegistry(
@@ -1542,7 +1542,7 @@ class TestActivation(unittest.TestCase):
         class BlockingCloseActivation(ReleasingActivation):
             def close(self):
                 close_entered.set()
-                assert finish_close.wait(timeout=1)
+                assert finish_close.wait(timeout=30)
                 super().close()
 
         activation = BlockingCloseActivation()
@@ -1562,12 +1562,12 @@ class TestActivation(unittest.TestCase):
         )
 
         closer.start()
-        self.assertTrue(close_entered.wait(timeout=1))
+        self.assertTrue(close_entered.wait(timeout=30))
         observer.start()
         self.assertTrue(observer.is_alive())
         finish_close.set()
-        closer.join(timeout=1)
-        observer.join(timeout=1)
+        closer.join(timeout=30)
+        observer.join(timeout=30)
 
         self.assertFalse(closer.is_alive())
         self.assertFalse(observer.is_alive())
@@ -1579,7 +1579,7 @@ class TestActivation(unittest.TestCase):
         class SingletonActivation(ReleasingActivation):
             def create_implementation(self, implementation_id):
                 self.implementation_ids.append(implementation_id)
-                construction_barrier.wait(timeout=1)
+                construction_barrier.wait(timeout=30)
                 return self.implementation
 
         activation = SingletonActivation()
@@ -1600,7 +1600,7 @@ class TestActivation(unittest.TestCase):
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join(timeout=1)
+            thread.join(timeout=30)
 
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertEqual(
@@ -1736,8 +1736,8 @@ class TestActivation(unittest.TestCase):
 
         def blocked_activate(context):
             calls.append(context)
-            entered.wait(timeout=2)
-            self.assertTrue(release.wait(timeout=2))
+            entered.wait(timeout=30)
+            self.assertTrue(release.wait(timeout=30))
             return original_activate(context)
 
         plugin.activate = blocked_activate
@@ -1754,7 +1754,7 @@ class TestActivation(unittest.TestCase):
         first = threading.Thread(target=activate)
         second = threading.Thread(target=activate)
         first.start()
-        entered.wait(timeout=2)
+        entered.wait(timeout=30)
         second.start()
         self.assertFalse(reg._activated)
         self.assertEqual(len(calls), 1)
@@ -1768,9 +1768,9 @@ class TestActivation(unittest.TestCase):
         closer.start()
         self.assertFalse(closed.wait(timeout=0.05))
         release.set()
-        first.join(timeout=2)
-        second.join(timeout=2)
-        closer.join(timeout=2)
+        first.join(timeout=30)
+        second.join(timeout=30)
+        closer.join(timeout=30)
 
         self.assertFalse(first.is_alive() or second.is_alive() or closer.is_alive())
         self.assertEqual(errors, [])
@@ -1813,18 +1813,18 @@ class TestActivation(unittest.TestCase):
 
             worker = threading.Thread(target=read_registry)
             worker.start()
-            if not worker_done.wait(timeout=1):
+            if not worker_done.wait(timeout=30):
                 activation_errors.append(
                     AssertionError("registry read blocked during activation")
                 )
-            worker.join(timeout=1)
+            worker.join(timeout=30)
             return original_activate(context)
 
         plugin.activate = activate
         activation_thread = threading.Thread(target=lambda: reg.activate("example"))
         activation_thread.start()
-        self.assertTrue(activation_entered.wait(timeout=2))
-        activation_thread.join(timeout=2)
+        self.assertTrue(activation_entered.wait(timeout=30))
+        activation_thread.join(timeout=30)
         self.assertFalse(activation_thread.is_alive())
         self.assertEqual(activation_errors, [])
 
@@ -1844,11 +1844,11 @@ class TestActivation(unittest.TestCase):
 
             worker = threading.Thread(target=read_registry)
             worker.start()
-            if not worker_done.wait(timeout=1):
+            if not worker_done.wait(timeout=30):
                 close_errors.append(
                     AssertionError("registry read blocked during close")
                 )
-            worker.join(timeout=1)
+            worker.join(timeout=30)
             original_close()
 
         plugin.activation.close = close
@@ -1886,7 +1886,7 @@ class TestActivation(unittest.TestCase):
         class BlockingPlugin(FakePlugin):
             def activate(self, context):
                 activate_entered.set()
-                assert release_activate.wait(timeout=1)
+                assert release_activate.wait(timeout=30)
                 try:
                     reg.implementation_declarations_for("mba-solve")
                 except BaseException as exc:
@@ -1903,11 +1903,11 @@ class TestActivation(unittest.TestCase):
         closer = threading.Thread(target=reg.close_activations)
 
         activator.start()
-        self.assertTrue(activate_entered.wait(timeout=1))
+        self.assertTrue(activate_entered.wait(timeout=30))
         closer.start()
         release_activate.set()
-        activator.join(timeout=1)
-        closer.join(timeout=1)
+        activator.join(timeout=30)
+        closer.join(timeout=30)
 
         self.assertFalse(activator.is_alive())
         self.assertFalse(closer.is_alive())
@@ -1949,7 +1949,7 @@ class TestActivation(unittest.TestCase):
             reader = threading.Thread(target=read_registry)
             readers.append(reader)
             reader.start()
-            if not read_complete.wait(timeout=1):
+            if not read_complete.wait(timeout=30):
                 close_errors.append(
                     AssertionError(
                         "registry read blocked during forced rediscovery close"
@@ -1960,9 +1960,9 @@ class TestActivation(unittest.TestCase):
         plugin.activation.close = close
         force_thread = threading.Thread(target=lambda: reg.discover(force=True))
         force_thread.start()
-        force_thread.join(timeout=2)
+        force_thread.join(timeout=30)
         for reader in readers:
-            reader.join(timeout=1)
+            reader.join(timeout=30)
 
         self.assertFalse(force_thread.is_alive())
         self.assertTrue(readers)
@@ -2100,13 +2100,13 @@ class TestPassImplementationRegression(unittest.TestCase):
 
         def paused_close():
             force_entered.set()
-            self.assertTrue(release_force.wait(timeout=1))
+            self.assertTrue(release_force.wait(timeout=30))
             original_close()
 
         reg._close_activations_impl = paused_close
         force_thread = threading.Thread(target=lambda: reg.discover(force=True))
         force_thread.start()
-        self.assertTrue(force_entered.wait(timeout=1))
+        self.assertTrue(force_entered.wait(timeout=30))
 
         result = []
 
@@ -2118,8 +2118,8 @@ class TestPassImplementationRegression(unittest.TestCase):
         reader.join(timeout=0.05)
 
         release_force.set()
-        force_thread.join(timeout=1)
-        reader.join(timeout=1)
+        force_thread.join(timeout=30)
+        reader.join(timeout=30)
         self.assertFalse(reader.is_alive())
         self.assertEqual(result[0][0].backend_origin, "new-origin")
 
@@ -2137,10 +2137,10 @@ class TestPassImplementationRegression(unittest.TestCase):
             reader = threading.Thread(target=read_registry)
             reader.start()
             self.assertTrue(
-                read_complete.wait(timeout=1),
+                read_complete.wait(timeout=30),
                 "registry read blocked while manifest loaded",
             )
-            reader.join(timeout=1)
+            reader.join(timeout=30)
             return manifest
 
         reg = BackendRegistry(

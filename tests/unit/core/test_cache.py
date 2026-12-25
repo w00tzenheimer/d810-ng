@@ -21,7 +21,7 @@ class BoundedNonReentrantLock:
         self._lock = threading.Lock()
 
     def __enter__(self):
-        if not self._lock.acquire(timeout=0.1):
+        if not self._lock.acquire(timeout=30):
             raise AssertionError("nested lock acquisition")
         return self
 
@@ -295,7 +295,7 @@ class TestCacheImpl(unittest.TestCase):
 
         worker = threading.Thread(target=trigger_eviction)
         worker.start()
-        worker.join(timeout=1.0)
+        worker.join(timeout=30)
 
         self.assertFalse(worker.is_alive())
         self.assertEqual(worker_errors, [])

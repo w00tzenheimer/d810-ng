@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import ida_hexrays
 
+from d810.hexrays.ir.block_instructions import iter_block_instructions
 from d810.core import typing
 from d810.hexrays.ir_maturity import ir_maturity_to_ida
 from d810.hexrays.ir.mop_snapshot import MopSnapshot
@@ -498,11 +499,7 @@ class RotateIdiomRecoveryBlockRule(HostedBlockInstructionRule):
             return None
 
         edits: list[BlockInstructionEditIntent] = []
-        instruction = getattr(block, "head", None)
-        ordinal = 0
-        seen: set[int] = set()
-        while instruction is not None and id(instruction) not in seen:
-            seen.add(id(instruction))
+        for ordinal, instruction in enumerate(iter_block_instructions(block)):
             roots = _rotate_roots_for_instruction(instruction)
             if roots:
                 try:
@@ -526,10 +523,6 @@ class RotateIdiomRecoveryBlockRule(HostedBlockInstructionRule):
                         description="recover 64-bit rotate idiom",
                     )
                 )
-            if instruction is getattr(block, "tail", None):
-                break
-            instruction = getattr(instruction, "next", None)
-            ordinal += 1
 
         if not edits:
             return None

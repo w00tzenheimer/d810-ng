@@ -42,8 +42,8 @@ RUNTIME_LABEL_VALUE="dev-emulation-z3-v1"
 DSL='tests/system/e2e/test_libdeobfuscated_dsl.py'
 HARD='high_fan_in_pattern or switch_case_ollvm_pattern or nested_deep or _hodur_func or unwrap_loops or hardened_cond_chain_simple or abc_xor_dispatch'
 
-_exists() { docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$NAME"; }
-_running() { docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$NAME"; }
+_exists() { docker ps -a --format '{{.Names}}' 2>/dev/null | grep -x "$NAME" >/dev/null; }
+_running() { docker ps --format '{{.Names}}' 2>/dev/null | grep -x "$NAME" >/dev/null; }
 
 _setup() {
   echo "[warm] one-time setup (pip install -e .[dev] + speedups) ..."

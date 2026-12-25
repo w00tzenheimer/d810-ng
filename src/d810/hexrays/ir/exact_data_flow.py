@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ida_hexrays
 
+from d810.hexrays.ir.native_identity import NativeIdentity, native_object_identity
 from d810.hexrays.ir.graph_readiness import (
     GraphReadinessUnavailable,
     ensure_graph_and_lists_ready,
@@ -73,12 +74,12 @@ def _operand_storage_access(
     register: int | None,
     stack_offset: int | None,
     size: int,
-    seen: set[int],
+    seen: set[NativeIdentity],
     depth: int = 0,
 ) -> tuple[bool, bool]:
-    if operand is None or depth > 32 or id(operand) in seen:
+    if operand is None or depth > 32 or native_object_identity(operand) in seen:
         return (False, False)
-    seen.add(id(operand))
+    seen.add(native_object_identity(operand))
     if _operand_matches_storage(
         operand,
         register=register,
@@ -198,12 +199,12 @@ def instruction_storage_use_paths(
         path: str,
         *,
         is_target: bool,
-        seen: set[int],
+        seen: set[NativeIdentity],
         depth: int,
     ) -> None:
-        if operand is None or depth > 32 or id(operand) in seen:
+        if operand is None or depth > 32 or native_object_identity(operand) in seen:
             return
-        seen.add(id(operand))
+        seen.add(native_object_identity(operand))
         if _operand_matches_storage(
             operand,
             register=register,
@@ -281,12 +282,12 @@ def _operand_takes_stack_address(
     *,
     stack_offset: int,
     size: int,
-    seen: set[int],
+    seen: set[NativeIdentity],
     depth: int = 0,
 ) -> bool:
-    if operand is None or depth > 32 or id(operand) in seen:
+    if operand is None or depth > 32 or native_object_identity(operand) in seen:
         return False
-    seen.add(id(operand))
+    seen.add(native_object_identity(operand))
     try:
         operand_type = int(operand.t)
     except (AttributeError, TypeError, ValueError):

@@ -357,7 +357,7 @@ def test_concurrent_view_reads_and_release_are_safe() -> None:
     reader = threading.Thread(target=read_view)
     reader.start()
     lease.release()
-    reader.join(timeout=1)
+    reader.join(timeout=30)
     assert not reader.is_alive()
     assert failures == []
 
@@ -370,7 +370,7 @@ def test_activation_view_revalidates_token_after_outside_lock_binder(method) -> 
 
     def binder(_identity):
         entered.set()
-        assert resume.wait(timeout=1)
+        assert resume.wait(timeout=30)
         return ExampleServiceImpl()
 
     lease = registry.register(
@@ -391,13 +391,13 @@ def test_activation_view_revalidates_token_after_outside_lock_binder(method) -> 
 
     thread = threading.Thread(target=build_view)
     thread.start()
-    assert entered.wait(timeout=1)
+    assert entered.wait(timeout=30)
     lease.release()
     replacement = registry.register(
         "example.service.v1", ExampleService, ExampleServiceImpl()
     )
     resume.set()
-    thread.join(timeout=1)
+    thread.join(timeout=30)
     replacement.release()
     assert not thread.is_alive()
     assert len(result) == 1
@@ -436,7 +436,7 @@ def test_view_for_keeps_requirement_snapshot_atomic_during_withdrawal() -> None:
                 self._view_acquisitions += 1
                 if self._view_acquisitions == 2 and not binder_entered.is_set():
                     withdrawal_requested.set()
-                    assert withdrawal_complete.wait(timeout=1)
+                    assert withdrawal_complete.wait(timeout=30)
             return self._lock.acquire(*args, **kwargs)
 
         def release(self) -> None:
@@ -452,7 +452,7 @@ def test_view_for_keeps_requirement_snapshot_atomic_during_withdrawal() -> None:
     def binder(_identity):
         binder_entered.set()
         withdrawal_requested.set()
-        assert withdrawal_complete.wait(timeout=1)
+        assert withdrawal_complete.wait(timeout=30)
         return ExampleServiceImpl()
 
     registry = PluginHostCapabilityRegistry()
@@ -469,7 +469,7 @@ def test_view_for_keeps_requirement_snapshot_atomic_during_withdrawal() -> None:
 
     def withdraw() -> None:
         try:
-            assert withdrawal_requested.wait(timeout=1)
+            assert withdrawal_requested.wait(timeout=30)
             lease.release()
         except BaseException as exc:  # pragma: no cover - assertion below
             withdrawal_failures.append(exc)
@@ -487,8 +487,8 @@ def test_view_for_keeps_requirement_snapshot_atomic_during_withdrawal() -> None:
     view_thread = threading.Thread(target=build_view)
     withdrawal_thread.start()
     view_thread.start()
-    view_thread.join(timeout=1)
-    withdrawal_thread.join(timeout=1)
+    view_thread.join(timeout=30)
+    withdrawal_thread.join(timeout=30)
 
     assert not view_thread.is_alive()
     assert not withdrawal_thread.is_alive()

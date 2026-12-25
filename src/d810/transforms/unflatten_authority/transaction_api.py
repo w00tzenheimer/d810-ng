@@ -789,6 +789,7 @@ def _mint_observed_route_topology_occurrences(
         )
 
     results: list[model.ObservedRouteTopologyOccurrence] = []
+    projected_inventory_serial_by_ref = projected_inventory.serial_by_ref
     for row in realization.rows:
         relation = row.relation
         if type(relation) not in {
@@ -818,7 +819,7 @@ def _mint_observed_route_topology_occurrences(
             feeder = serial_by_ref.get(relation.feeder.ref)
             fallthrough_serial = serial_by_ref.get(fallthrough)
             taken_serial = serial_by_ref.get(taken)
-            projected_feeder = projected_inventory.serial_by_ref.get(
+            projected_feeder = projected_inventory_serial_by_ref.get(
                 relation.feeder.ref
             )
             if None in (feeder, fallthrough_serial, taken_serial, projected_feeder):
@@ -1054,6 +1055,7 @@ def _mint_observed_lowered_conditional_topology_occurrences(
         )
 
     results: list[model.ObservedLoweredConditionalTopologyOccurrence] = []
+    projected_inventory_serial_by_ref = projected_inventory.serial_by_ref
     for step_index, step in enumerate(plan.steps):
         if (
             type(step) is not PatchLowerConditionalStateTransition
@@ -1079,7 +1081,7 @@ def _mint_observed_lowered_conditional_topology_occurrences(
         false_ref = step.false_target_serial
         true_ref = step.true_target_serial
         projected_serials = tuple(
-            projected_inventory.serial_by_ref.get(ref)
+            projected_inventory_serial_by_ref.get(ref)
             for ref in (source_ref, false_ref, true_ref)
         )
         if any(serial is None for serial in projected_serials):
@@ -5069,6 +5071,7 @@ def _derive_patch_lineage_facts(
     except (TypeError, ValueError) as exc:
         descriptors_by_index = None
         descriptor_error = exc
+    source_inventory_serial_by_ref = source_inventory.serial_by_ref
     for step_index, step in enumerate(plan.steps):
         descriptor = (
             None
@@ -5164,7 +5167,7 @@ def _derive_patch_lineage_facts(
             ref_position: int,
             ref: object,
         ) -> ValueError:
-            serial = source_inventory.serial_by_ref.get(ref)
+            serial = source_inventory_serial_by_ref.get(ref)
             anchor = next(
                 (
                     block.anchor_ea
@@ -5263,7 +5266,7 @@ def _derive_patch_lineage_facts(
                     allowed_corridor_refs.update(
                         node.block_ref for path in forecast.paths for node in path.nodes
                     )
-                    dispatcher_serial = source_inventory.serial_by_ref.get(
+                    dispatcher_serial = source_inventory_serial_by_ref.get(
                         forecast.dispatcher_ref
                     )
                     if dispatcher_serial is not None:
@@ -5317,7 +5320,7 @@ def _derive_patch_lineage_facts(
                     selected_proof_rows = tuple(
                         (
                             proof.proof_kind.value,
-                            source_inventory.serial_by_ref.get(
+                            source_inventory_serial_by_ref.get(
                                 next(
                                     (
                                         row.block_ref
@@ -5329,7 +5332,7 @@ def _derive_patch_lineage_facts(
                                     None,
                                 )
                             ),
-                            source_inventory.serial_by_ref.get(
+                            source_inventory_serial_by_ref.get(
                                 next(
                                     (
                                         row.block_ref
@@ -5344,7 +5347,7 @@ def _derive_patch_lineage_facts(
                             tuple(
                                 (
                                     destination.state_constant,
-                                    source_inventory.serial_by_ref.get(
+                                    source_inventory_serial_by_ref.get(
                                         next(
                                             (
                                                 row.block_ref
@@ -5362,7 +5365,7 @@ def _derive_patch_lineage_facts(
                             None
                             if proof.bootstrap is None
                             else tuple(
-                                source_inventory.serial_by_ref.get(
+                                source_inventory_serial_by_ref.get(
                                     next(
                                         (
                                             row.block_ref
@@ -5383,13 +5386,13 @@ def _derive_patch_lineage_facts(
                         "patch-step source and destination refs are outside proposal "
                         f"route subjects: step={step_index} kind={type(step).__name__} "
                         "refs="
-                        f"{tuple((index, source_inventory.serial_by_ref.get(ref)) for index, ref in enumerate(refs))!r} "
+                        f"{tuple((index, source_inventory_serial_by_ref.get(ref)) for index, ref in enumerate(refs))!r} "
                         "missing="
-                        f"{tuple(sorted([(source_inventory.serial_by_ref.get(ref), ref) for ref in missing_route_refs], key=lambda item: (item[0] is None, item[0], repr(item[1]))))!r} "
-                        f"route_closure={tuple(sorted(source_inventory.serial_by_ref.get(ref) for ref in route_refs if source_inventory.serial_by_ref.get(ref) is not None))!r} "
-                        f"entry_frontier={tuple(sorted(source_inventory.serial_by_ref.get(ref) for ref in entry_frontier_refs if source_inventory.serial_by_ref.get(ref) is not None))!r} "
+                        f"{tuple(sorted([(source_inventory_serial_by_ref.get(ref), ref) for ref in missing_route_refs], key=lambda item: (item[0] is None, item[0], repr(item[1]))))!r} "
+                        f"route_closure={tuple(sorted(source_inventory_serial_by_ref.get(ref) for ref in route_refs if source_inventory_serial_by_ref.get(ref) is not None))!r} "
+                        f"entry_frontier={tuple(sorted(source_inventory_serial_by_ref.get(ref) for ref in entry_frontier_refs if source_inventory_serial_by_ref.get(ref) is not None))!r} "
                         f"entry={source_inventory.entry_serial!r} "
-                        f"dispatcher={source_inventory.serial_by_ref.get(plan.unflatten_proposal.plan_inputs.dispatcher_entry_ref)!r} "
+                        f"dispatcher={source_inventory_serial_by_ref.get(plan.unflatten_proposal.plan_inputs.dispatcher_entry_ref)!r} "
                         f"terminals={tuple((terminal.owner_serial, terminal.owner_anchor_ea, terminal.instruction_ea, terminal.terminal_kind.value) for terminal in source_inventory.terminals)!r} "
                         f"entry_neighborhood={tuple((block.serial, block.predecessor_serials, block.successor_serials) for block in source_inventory.blocks if block.serial <= 6)!r} "
                         f"selected_proofs={selected_proof_rows!r}"
@@ -6349,6 +6352,7 @@ def _prepare_unflatten_authority_in_session(
             structural_context=structural_context,
         )
         if type(realization_result) is not model.ProjectedRouteRealizationAccepted:
+            source_inventory_serial_by_ref = source_inventory.serial_by_ref
             failure_rows = tuple(
                 (
                     failure.stage.value,
@@ -6356,7 +6360,7 @@ def _prepare_unflatten_authority_in_session(
                     failure.proof_id,
                     failure.step_index,
                     tuple(
-                        (source_inventory.serial_by_ref.get(item.ref), item.anchor_ea)
+                        (source_inventory_serial_by_ref.get(item.ref), item.anchor_ea)
                         for item in failure.anchored_refs
                     ),
                 )
@@ -6408,6 +6412,8 @@ def _prepare_unflatten_authority_in_session(
             physical_entry_reachable = frozenset(
                 inputs.candidate_inventory.physical_entry_reachable_serials
             )
+            source_inventory_serial_by_ref = inputs.source_inventory.serial_by_ref
+            candidate_inventory_serial_by_ref = inputs.candidate_inventory.serial_by_ref
             for failed in verdict.failed_obligations:
                 if (
                     failed.key.dimension
@@ -6419,10 +6425,10 @@ def _prepare_unflatten_authority_in_session(
                 ):
                     continue
                 locator = failed.key.subject.locator
-                source_serial = inputs.source_inventory.serial_by_ref.get(
+                source_serial = source_inventory_serial_by_ref.get(
                     locator.block_ref
                 )
-                candidate_serial = inputs.candidate_inventory.serial_by_ref.get(
+                candidate_serial = candidate_inventory_serial_by_ref.get(
                     locator.block_ref
                 )
                 source_rows = tuple(

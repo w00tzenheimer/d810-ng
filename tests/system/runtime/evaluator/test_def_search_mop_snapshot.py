@@ -7,6 +7,7 @@ import ida_hexrays
 import pytest
 
 from d810.evaluator.hexrays_microcode import def_search
+from d810.hexrays.ir.native_identity import native_object_identity
 
 
 def _call_result_test_parts(
@@ -447,7 +448,8 @@ def test_call_result_invalid_ea_identity_uses_nested_call_object(monkeypatch):
     assert first_leaf.value_ref.def_site < 0
     assert second_leaf.value_ref.def_site < 0
     assert first_leaf.value_ref.def_site != second_leaf.value_ref.def_site
-    assert first_leaf.value_ref.def_site == id(first_call) * -1 - (block.serial << 64)
+    call_identity = native_object_identity(first_call).value
+    assert first_leaf.value_ref.def_site == -((block.serial << 64) | call_identity)
 
 
 @pytest.mark.parametrize("width", [0, 3, 32])
