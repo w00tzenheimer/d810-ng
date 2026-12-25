@@ -1737,6 +1737,10 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
         input that closed the cycle.  Preserve that fingerprint across
         maturities for this optimizer catalogue generation, while keeping the
         mutable site quarantine maturity-local.
+
+        One native address can hold several copies of an instruction. Rewriting
+        the second copy repeats an earlier result without closing a loop, so
+        only an input that an earlier rewrite here produced is a proven cycle.
         """
         if len(args) != 2:
             return
@@ -1774,6 +1778,9 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
                 optimizer=optimizer,
             )
         except (AttributeError, TypeError, ValueError):
+            return
+        rewrite_results = (getattr(self, "_rewrite_seen", None) or {}).get(key, ())
+        if input_fingerprint not in rewrite_results:
             return
         cycle_receipts = getattr(self, "_cycle_receipts", None)
         if cycle_receipts is None:
