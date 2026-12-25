@@ -12,9 +12,8 @@ their outputs over an input range.  Two functions that agree on every input are
 behaviorally equivalent regardless of how either is spelled.  Pure Python plus a
 host C compiler -- no IDA -- so the logic is unit-testable.
 
-Scope: single ``int``-argument reference functions (the dispatcher-pattern
-family in ``samples/src/c/dispatcher_patterns.c``).  Multi-argument references
-are a future extension.
+Scope: reference functions whose arguments are all ``int``.  The first argument
+covers the full input range; every further one a small range around zero.
 """
 
 from __future__ import annotations
@@ -58,19 +57,32 @@ def find_c_compiler() -> str | None:
     return None
 
 
+# Values tried for every argument after the first.
+_FURTHER_ARGUMENT_RANGE = (-2, 9)
+_INT_PARAMETERS = r"\(\s*(int\s+\w+(?:\s*,\s*int\s+\w+)*)\s*\)"
+
+
+def _parameter_names(declaration: str) -> tuple[str, ...]:
+    """Return the parameter names of the first ``int``-only parameter list."""
+    match = re.search(_INT_PARAMETERS, declaration)
+    if match is None:
+        raise ValueError("reference function takes something other than int arguments")
+    return tuple(part.split()[-1] for part in match.group(1).split(","))
+
+
 def _repo_path(rel: str) -> Path:
     p = Path(rel)
     return p if p.is_absolute() else _REPO_ROOT / p
 
 
 def extract_reference_body(source_text: str, function: str) -> str | None:
-    """Extract the full ``int function(int input){...}`` definition from C source.
+    """Extract the full ``int function(int ...){...}`` definition from C source.
 
     Returns the whole definition text (signature + brace-balanced body), or
-    ``None`` if a single-``int``-argument definition of ``function`` is absent.
+    ``None`` if there is no definition of ``function`` with only ``int`` arguments.
     """
     m = re.search(
-        r"\bint\s+" + re.escape(function) + r"\s*\(\s*int\s+input\s*\)\s*\{",
+        r"\bint\s+" + re.escape(function) + r"\s*" + _INT_PARAMETERS + r"\s*\{",
         source_text,
     )
     if not m:
@@ -88,36 +100,54 @@ def extract_reference_body(source_text: str, function: str) -> str | None:
 
 
 def pseudocode_to_c_function(
-    after: str, function: str, *, new_name: str = "deob"
+    after: str,
+    function: str,
+    *,
+    new_name: str = "deob",
+    parameters: tuple[str, ...] = ("input",),
 ) -> str:
-    """Rewrite IDA AFTER pseudocode into a compilable ``unsigned new_name(int input)``.
+    """Rewrite IDA AFTER pseudocode into a compilable ``unsigned new_name(int ...)``.
 
     IDA renders the decompiled function as e.g.
     ``__int64 __fastcall high_fan_in_pattern(int a1)`` (or ``unsigned int a1``);
-    normalize the signature to ``unsigned new_name(int input)`` and rename the
-    ``a1`` parameter to ``input`` so it can be compiled and driven directly.
+    normalize the signature and rename ``a1``, ``a2``, ... to ``parameters`` so it
+    can be compiled and driven directly.
     """
+    shown = r"\s*,\s*".join(
+        rf"(?:unsigned\s+)?int\s+a{number}"
+        for number in range(1, len(parameters) + 1)
+    )
+    declared = ", ".join(f"int {name}" for name in parameters)
     body = re.sub(
         r"(?:unsigned\s+)?(?:__int64|__int32|int)\s+__fastcall\s+"
         + re.escape(function)
-        + r"\s*\(\s*(?:unsigned\s+)?int\s+a1\s*\)",
-        f"unsigned {new_name}(int input)",
+        + r"\s*\(\s*" + shown + r"\s*\)",
+        f"unsigned {new_name}({declared})",
         after,
         count=1,
     )
-    return re.sub(r"\ba1\b", "input", body)
+    names = {f"a{number}": name for number, name in enumerate(parameters, 1)}
+    return re.sub(r"\ba\d+\b", lambda m: names.get(m.group(), m.group()), body)
 
 
 def build_equivalence_program(
     reference_body: str, deob_body: str, *, lo: int, hi: int
 ) -> str:
     """Assemble a self-contained C program that diffs ``ref`` vs ``deob``."""
+    names = _parameter_names(reference_body)
     ref = re.sub(
-        r"\bint\s+\w+\s*\(\s*int\s+input\s*\)",
-        "unsigned ref(int input)",
+        r"\bint\s+\w+\s*" + _INT_PARAMETERS,
+        r"unsigned ref(\1)",
         reference_body,
         count=1,
     )
+    ranges = [(lo, hi), *[_FURTHER_ARGUMENT_RANGE] * (len(names) - 1)]
+    loops = "\n    ".join(
+        f"for (int {name} = {first}; {name} <= {last}; {name}++)"
+        for name, (first, last) in zip(names, ranges)
+    )
+    arguments = ", ".join(names)
+    shown = " ".join(f"{name}=%d" for name in names)
     return f"""#include <stdio.h>
 #include <stdint.h>
 typedef long long __int64;
@@ -125,10 +155,10 @@ typedef long long __int64;
 {deob_body}
 int main(void) {{
     int bad = 0;
-    for (int input = {lo}; input <= {hi}; input++) {{
-        if (ref(input) != deob(input)) {{
+    {loops} {{
+        if (ref({arguments}) != deob({arguments})) {{
             if (bad < 6)
-                printf("MISMATCH input=%d ref=%u deob=%u\\n", input, ref(input), deob(input));
+                printf("MISMATCH {shown} ref=%u deob=%u\\n", {arguments}, ref({arguments}), deob({arguments}));
             bad++;
         }}
     }}
@@ -162,9 +192,11 @@ def check_semantic_equivalence(
     if ref_body is None:
         return (
             False,
-            f"reference function 'int {function}(int input)' not found in source",
+            f"reference function 'int {function}(int ...)' not found in source",
         )
-    deob_body = pseudocode_to_c_function(after, function)
+    deob_body = pseudocode_to_c_function(
+        after, function, parameters=_parameter_names(ref_body)
+    )
     program = build_equivalence_program(ref_body, deob_body, lo=lo, hi=hi)
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "eq.c"
@@ -222,7 +254,7 @@ def assert_semantic_equivalence(
     """Assert the AFTER pseudocode is behaviorally equal to the reference function.
 
     ``reference_source_path`` is a repo-root-relative C source file containing
-    ``int function(int input){...}``.  Raises :class:`SemanticOracleUnavailable`
+    ``int function(int ...){...}``.  Raises :class:`SemanticOracleUnavailable`
     when no compiler exists (skip), or :class:`AssertionError` on a real
     mismatch, a compile failure, or a missing reference.
     """

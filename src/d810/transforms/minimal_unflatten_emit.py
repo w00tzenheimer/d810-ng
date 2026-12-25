@@ -855,6 +855,105 @@ def _exact_native_terminal_redirect_target(
     return next(iter(stop_targets)) if len(stop_targets) == 1 else int(target_handler)
 
 
+def _writes_storage(
+    instruction: InsnSnapshot, stkoff: int | None, register: int | None,
+) -> bool:
+    """Whether ``instruction`` directly writes the given stack or register slot."""
+
+    destination = instruction.d
+    if destination is None or instruction.is_assert:
+        return False
+    if destination.kind is OperandKind.STACK:
+        start, wanted = destination.stkoff, stkoff
+    elif destination.kind is OperandKind.REGISTER:
+        start, wanted = destination.reg, register
+    else:
+        return False
+    if start is None or wanted is None:
+        return False
+    return int(start) <= int(wanted) < int(start) + max(1, int(destination.size))
+
+
+def _successors_after_redirects(
+    flow_graph: FlowGraph, modifications: Iterable[object],
+) -> dict[int, set[int]]:
+    """Return every block's successors once the planned redirects are applied."""
+
+    successors = {
+        int(serial): {int(target) for target in block.succs}
+        for serial, block in flow_graph.blocks.items()
+    }
+    for modification in modifications:
+        if isinstance(modification, (RedirectGoto, RedirectBranch)):
+            targets = successors[int(modification.from_serial)]
+            targets.discard(int(modification.old_target))
+            targets.add(int(modification.new_target))
+        elif isinstance(modification, ConvertToGoto):
+            successors[int(modification.block_serial)] = {
+                int(modification.goto_target)
+            }
+    return successors
+
+
+def _changed_state_reentry(
+    flow_graph: FlowGraph,
+    entry_pred: int,
+    dispatcher_entry: int,
+    initial_state: int,
+    *,
+    planned: Iterable[object],
+    state_var_stkoff: int | None,
+    state_var_reg: int | None,
+) -> int | None:
+    """Return a block whose state write re-enters over the prologue edge.
+
+    An edge from the function entry to the dispatcher can also be a loop edge:
+    the handlers of an inner state machine return to the outer dispatcher, which
+    leads back to the same edge with a new state.  Such an edge must not be
+    bound to the initial state, unless the ``planned`` redirects already lead
+    those handlers elsewhere.  Writes that the dispatcher cannot reach belong to
+    the prologue, whose value initial-state recovery already established.
+    """
+
+    successors = _successors_after_redirects(flow_graph, planned)
+    revisited: set[int] = set()
+    pending = [int(dispatcher_entry)]
+    while pending:
+        serial = pending.pop()
+        if serial not in revisited:
+            revisited.add(serial)
+            pending.extend(successors.get(serial, ()))
+    if int(entry_pred) not in revisited:
+        return None
+    predecessors: dict[int, list[int]] = {}
+    for serial in revisited:
+        for target in successors.get(serial, ()):
+            predecessors.setdefault(target, []).append(serial)
+    pending, seen = [int(entry_pred)], set()
+    while pending:
+        serial = pending.pop()
+        if serial in seen:
+            continue
+        seen.add(serial)
+        block = flow_graph.get_block(serial)
+        if block is None:
+            continue
+        write = next(
+            (
+                instruction for instruction in reversed(block.insn_snapshots)
+                if _writes_storage(instruction, state_var_stkoff, state_var_reg)
+            ),
+            None,
+        )
+        if write is None:
+            pending.extend(predecessors.get(serial, ()))
+            continue
+        value = _mop_number_value(write.l) if write.kind is InsnKind.MOV else None
+        if value is None or (int(value) ^ int(initial_state)) & 0xFFFFFFFF:
+            return serial
+    return None
+
+
 def _apply_entry_bridge(
     flow_graph,
     dispatcher,
@@ -7945,6 +8044,7 @@ def build_state_write_redirects(
     suppress_legacy_endpoint_bridges: bool = False,
     prefer_native_terminal_aliases: bool = False,
     decision_dag_aliases: Mapping[int, int] | None = None,
+    misbound_entry_edges: list[tuple[int, int]] | None = None,
 ) -> list[object]:
     """Build the redirect modifications that linearize the interval-set graph.
 
@@ -7952,6 +8052,10 @@ def build_state_write_redirects(
     ``P -> route(state_written_by_P)`` (or ``-> default`` when the state routes
     to the exit).  Prologue back-edges are excluded here and handled by the
     entry bridge so the function entry is never sent to the shared-return block.
+
+    Returns no redirects when an entry edge also carries a changed state back into
+    the dispatcher.  Each such edge is reported in ``misbound_entry_edges`` with
+    the block that writes the changed state.
     """
     mods: list[object] = []
     seen: set[tuple[str, int, int, int]] = set()
@@ -8424,6 +8528,22 @@ def build_state_write_redirects(
                     transitions, int(first.target_block)
                 )
             )
+            for entry_pred in sorted(prologue_preds):
+                writer = _changed_state_reentry(
+                    flow_graph,
+                    entry_pred,
+                    int(disp),
+                    int(initial_state),
+                    planned=mods,
+                    state_var_stkoff=state_var_stkoff,
+                    state_var_reg=state_var_reg,
+                )
+                if writer is not None:
+                    # This is a loop edge, not the function entry, so every
+                    # route recovered relative to that entry is in doubt.
+                    if misbound_entry_edges is not None:
+                        misbound_entry_edges.append((entry_pred, writer))
+                    return []
             if not (
                 suppress_legacy_endpoint_bridges and branch_witness_map is None
             ):
@@ -16898,6 +17018,7 @@ def emit_minimal_unflatten(
                 return compile_with_dispatcher_coverage(())
     entry_endpoint_liveness_carriers: list[_PlannedEntryEndpointLiveness] = []
     entry_endpoint_liveness_forecasts: list[EntryEndpointLivenessForecast] = []
+    misbound_entry_edges: list[tuple[int, int]] = []
     mods = build_state_write_redirects(
         flow_graph,
         dispatcher,
@@ -16957,7 +17078,18 @@ def emit_minimal_unflatten(
         ),
         entry_endpoint_liveness_carriers=entry_endpoint_liveness_carriers,
         initial_state_write_witness=initial_state_write_witness,
+        misbound_entry_edges=misbound_entry_edges,
     )
+    if misbound_entry_edges:
+        entry_pred, writer = misbound_entry_edges[0]
+        if logger.info_on:
+            logger.info(
+                "unflat minimal unflatten: BAILED (entry edge %s also carries the "
+                "state written by %s) -- leaving function intact",
+                _format_block_label(flow_graph, entry_pred),
+                _format_block_label(flow_graph, writer),
+            )
+        return compile_with_dispatcher_coverage(())
     mods = _clone_live_entry_state_carrier_feeder(
         flow_graph, mods, tuple(transitions), condition_chain_dag,
         dispatcher_entry_serial=int(dispatcher_entry_serial),
