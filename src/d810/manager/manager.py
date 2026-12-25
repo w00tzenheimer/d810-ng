@@ -141,6 +141,7 @@ from d810.manager.function_recipe_activation import (
     select_workbench_recipe_projection,
 )
 from d810.core.function_storage_config import FunctionRecipeStorageConfig
+from d810.core.garbage_collection import DecompilationGarbageCollection
 from d810.mba.discovery_store import MbaDiscoveryStore
 from d810.mba.residual_observation_lifecycle import (
     MbaResidualObservationLifecycle,
@@ -199,6 +200,9 @@ def _mba_residual_post_init_guard(initializer):
 
 
 logger = getLogger("d810")
+
+# The collector limits belong to the process, so all managers share one owner.
+_decompilation_gc = DecompilationGarbageCollection()
 
 
 def _cache_session_summary(cache) -> dict[str, int | float | None]:
@@ -3806,6 +3810,7 @@ class D810Manager:
             self._native_preanalysis_handlers_installed = False
 
     def _discard_telemetry_lifecycle(self) -> bool:
+        _decompilation_gc.stop()
         stack, depth = self._telemetry_lifecycle_state()
         was_active = bool(stack)
         stack.clear()
@@ -3845,6 +3850,7 @@ class D810Manager:
             ("optimization.report", self.stats.report, ()),
             ("block.perf_report", self.block_optimizer.report_perf_counters, ()),
             ("timer.stop", self._stop_timer, ()),
+            ("garbage_collection.stop", _decompilation_gc.stop, ()),
         ):
             try:
                 callback(*args)
@@ -3914,6 +3920,7 @@ class D810Manager:
         self.block_optimizer.reset_perf_counters()
         self.start_profiling(event)
         self._start_timer()
+        _decompilation_gc.start()
 
     def _on_session_finished(self, event: DecompilationSessionEvent) -> None:
         """Report observer-only state after the coordinator has closed a session."""
