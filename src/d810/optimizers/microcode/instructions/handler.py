@@ -13,6 +13,7 @@ from d810.hexrays.expr.ast import AstNode
 from d810.hexrays.ir.minsn_utils import minsn_to_ast
 from d810.hexrays.utils.hexrays_formatters import format_minsn_t, maturity_to_string
 from d810.ir.maturity import IRMaturity
+from d810.mba.attempt_observation import note_unrepeatable_attempt
 from d810.mba.extension_api import (
     MbaResidualObservationSink,
     MbaResidualReceipt,
@@ -66,6 +67,7 @@ class InstructionOptimizationRule(OptimizationRule, Registrant, abc.ABC):
     def run_later(self, at: IRMaturity, reason: str = "") -> None:
         """Request that this rule run again at a later maturity."""
         self._run_later_requests.append(RunLater(at=at, reason=reason))
+        note_unrepeatable_attempt()
 
     def drain_run_later_requests(self) -> tuple[RunLater, ...]:
         """Return and clear this rule's queued run-later requests."""
@@ -415,6 +417,26 @@ class InstructionOptimizer(Registrant, typing.Generic[T_Rule]):
         """Set the per-callback rule quarantine supplied by the adapter."""
         self._cycle_quarantined_rule_names = frozenset(rule_names)
 
+    def depends_only_on_instruction(
+        self, ins: ida_hexrays.minsn_t, maturity: int
+    ) -> bool:
+        """Return whether the answer for ``ins`` ignores surrounding code.
+
+        Only then may a repeated attempt that found nothing be skipped.
+        """
+        return False
+
+    def rules_are_repeatable(self) -> bool:
+        """Return whether every rule is a D810 rule without outside state.
+
+        External rules may keep state that D810 cannot see.
+        """
+        return all(
+            getattr(rule, "plugin_services", None) is None
+            and type(getattr(rule, "rule", rule)).__module__.startswith("d810.")
+            for rule in self.rules
+        )
+
     def add_rule(self, rule: T_Rule) -> bool:
         """Add a rule to this optimizer if it matches RULE_CLASSES.
 
@@ -478,6 +500,8 @@ class InstructionOptimizer(Registrant, typing.Generic[T_Rule]):
         reason: str,
         context: MbaObservationContext | None = None,
     ) -> None:
+        if reason == "provider_exception":
+            note_unrepeatable_attempt()
         finalizer = getattr(rule, "finalize_provider_observation", None)
         if not callable(finalizer):
             return

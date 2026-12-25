@@ -40,6 +40,11 @@ from d810.hexrays.expr.ast import (
 from d810.hexrays.ir.minsn_utils import minsn_to_ast
 from d810.hexrays.ir.mop_snapshot import MopSnapshot
 from d810.hexrays.ir.number_operand import safe_make_number
+from d810.mba.attempt_observation import (
+    begin_outcome_capture,
+    end_outcome_capture,
+    note_unrepeatable_attempt,
+)
 from d810.mba.constraints import (
     ComparisonConstraintProtocol,
     EqualityConstraintProtocol,
@@ -763,6 +768,7 @@ class IDAPatternAdapter:
         self._provider_outcome_capture_depth = (
             int(getattr(self, "_provider_outcome_capture_depth", 0)) + 1
         )
+        begin_outcome_capture()
 
     def end_provider_outcome_capture(self) -> None:
         """Disable bounded history retention after an explicit capture session."""
@@ -771,6 +777,7 @@ class IDAPatternAdapter:
         if depth <= 0:
             raise RuntimeError("provider outcome capture was not active")
         self._provider_outcome_capture_depth = depth - 1
+        end_outcome_capture()
 
     def attach_certified_catalogue_snapshot(
         self,
@@ -2567,6 +2574,8 @@ class IDAPatternAdapter:
 
     @staticmethod
     def _eval_runtime_constant(mop, bits: int, blk, instruction) -> int | None:
+        # The value can come from code around the instruction.
+        note_unrepeatable_attempt()
         if hasattr(mop, "to_mop"):
             try:
                 mop = mop.to_mop()

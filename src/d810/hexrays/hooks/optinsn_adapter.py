@@ -35,6 +35,7 @@ from d810.hexrays.hooks.callback_mutation_diagnostics import (
     build_callback_nop_delta_records,
     capture_block_nop_sites,
 )
+from d810.hexrays.hooks.quiet_attempts import QuietAttempts
 from d810.hexrays.ir.minsn_utils import build_z3_equivalence_proof
 from d810.hexrays.ir.native_identity import NativeIdentity, native_object_identity
 from d810.hexrays.lifecycle import _emit_flowgraph_ready_event
@@ -625,6 +626,7 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
         self._cycle_receipts: dict[
             tuple[int, int, str, int | None], dict[int, set[str]]
         ] = {}
+        self._quiet_attempts = QuietAttempts()
         # Missing GENERATED identity evidence is stable for the lifetime of a
         # top-level decompilation session.  Remember the abstention so the
         # instruction callback does not rebuild the same unavailable index for
@@ -1384,6 +1386,7 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
         # Native block wrappers belong to the live callback graph and must not
         # cross project/runtime restoration boundaries.
         self._external_provider_block_cycles = {}
+        self._forget_quiet_attempts()
         for child in snapshot.children:
             self._restore_child_runtime_state(child)
 
@@ -1392,11 +1395,20 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
 
         self._residual_admission_cache_key = None
         self._residual_admission_cache_value = False
+        self._forget_quiet_attempts()
+
+    def _forget_quiet_attempts(self) -> None:
+        """Forget attempts that found nothing, because the rules may differ."""
+
+        quiet_attempts = getattr(self, "_quiet_attempts", None)
+        if quiet_attempts is not None:
+            quiet_attempts.clear()
 
     def reset_cycle_detection(self) -> None:
         """Clear all rewrite-cycle state for a new decompilation session."""
 
         self.reset_maturity_cycle_detection()
+        self._forget_quiet_attempts()
         cycle_receipts = getattr(self, "_cycle_receipts", None)
         if cycle_receipts is not None:
             cycle_receipts.clear()
@@ -2812,6 +2824,12 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
             else optimizers_override
         )
         context = self._instruction_commit_context_for(blk, ins)
+        quiet_attempts = getattr(self, "_quiet_attempts", None)
+        if blk is None or maturity_override is not None:
+            quiet_attempts = None
+        if quiet_attempts is not None:
+            quiet_attempts.enter((func_ea, maturity))
+        instruction_key = None
         for ins_optimizer in selected_optimizers:
             self._last_optimizer_tried = ins_optimizer
             receipt_scope_key = self._cycle_receipt_scope_key(
@@ -2856,8 +2874,28 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
                 optimizer_kwargs["observation_context_factory"] = (
                     self._observation_context_for_rule
                 )
+            attempt_key = None
+            if quiet_attempts is not None and quiet_attempts.allows(
+                ins_optimizer, ins, maturity
+            ):
+                if instruction_key is None:
+                    instruction_key = (ins.opcode, ins.iprops, ins.dstr())
+                attempt_key = (
+                    id(ins_optimizer),
+                    self._optimizer_cycle_generation(ins_optimizer),
+                    instruction_key,
+                    optimizer_allowed_rule_names,
+                    scheduled_rule_names,
+                    quarantined_rule_names,
+                    residual_admitted,
+                )
+                if quiet_attempts.is_quiet(attempt_key):
+                    continue
+                attempt_mark = quiet_attempts.mark()
             new_ins = get_optimized_instruction(blk, ins, **optimizer_kwargs)
             if new_ins is None:
+                if attempt_key is not None:
+                    quiet_attempts.remember(attempt_key, attempt_mark)
                 continue
 
             rule_adapter = getattr(self, "_legacy_rule_adapter", None)
