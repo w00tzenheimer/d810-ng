@@ -17,7 +17,6 @@ from d810.transforms.cfg_transaction import PlanBlockRef
 from d810.transforms.unflatten_authority import bind, model, transaction_api
 from d810.transforms.unflatten_authority.ids import (
     authority_id,
-    semantic_graph_inventory_digest,
 )
 
 from .test_bind import _physical_native_anchor_fixture
@@ -132,13 +131,9 @@ def test_observed_inventory_accepts_an_emptied_native_block_row() -> None:
             model.TopologyIncidenceKind.SUCCESSOR, 18, 19, None,
         ),
     )
-    digest = semantic_graph_inventory_digest(
-        phase, fingerprint, catalog.generation, blocks, subjects, bindings,
-        (), (), topology, closure, 18, (), 0,
-    )
     inventory = model.SemanticGraphInventory(
         phase, fingerprint, catalog.generation, blocks, subjects, bindings,
-        (), (), topology, digest, closure, 18, (), 0,
+        (), (), topology, closure, 18, (), 0,
     )
 
     assert inventory.blocks[0].native_instruction_eas == ()

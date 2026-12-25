@@ -500,15 +500,8 @@ def corridor_coverage_forecast_from_analysis(
         (item.exclusion_id, tuple(path.path_id for path in paths if item.exclusion_id in path.semantic_exclusion_ids))
         for item in exclusion_rows
     )
-    forecast_id = authority_id((
-        "unflatten.corridor-coverage-forecast.v1", proposal.plan_id,
-        int(coverage.function_ea), proposal.source_identity_catalog.native_key,
-        proposal.source_identity_catalog.generation, dispatcher_ref,
-        dispatcher_node.anchor_ea, paths, covered_ids, residual_ids,
-        bool(coverage.enumeration_complete), digest_rows, exclusion_rows, linked_paths,
-    ))
     base_forecast = CorridorCoverageForecast(
-        forecast_id, proposal.plan_id, int(coverage.function_ea),
+        proposal.plan_id, int(coverage.function_ea),
         proposal.source_identity_catalog.native_key,
         proposal.source_identity_catalog.generation, dispatcher_ref,
         dispatcher_node.anchor_ea, paths, covered_ids, residual_ids,

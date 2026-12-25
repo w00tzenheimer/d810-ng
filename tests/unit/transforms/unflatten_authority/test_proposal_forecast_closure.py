@@ -69,7 +69,7 @@ def test_forecast_semantic_exclusion_descendants_preserve_boundary_bytes(with_fe
               ((exclusion.exclusion_id, exclusion.digest),), (exclusion,),
               ((exclusion.exclusion_id, (path.path_id,)),))
     value = model.CorridorCoverageForecast(
-        authority_id(("unflatten.corridor-coverage-forecast.v1", *values)), *values,
+        *values,
     )
     expected = canonical_bytes(validate_canonical_roundtrip(value, type(value)))
     table = StructuralTable()

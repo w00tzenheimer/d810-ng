@@ -56,6 +56,7 @@ from .ids import (
     authority_id,
     bound_unflatten_binding_id,
     lazy_identity,
+    verify_read_lazy_identities,
     canonical_bytes,
     stage_unpublished_field,
     stage_unpublished_fields,
@@ -90,6 +91,7 @@ from .canonical_session import (
     active_canonical_session,
     record_inventory_seal_check,
     record_inventory_seal_mint,
+    record_inventory_validation,
 )
 from .legacy_keys import LEGACY_UNFLATTEN_KEYS
 from .transaction_facts import active_facts, same_admitted_input
@@ -1174,11 +1176,24 @@ class CorridorCoveragePath:
             raise ValueError("state merge must be an exact path node")
 
 
+def _corridor_coverage_forecast_id(forecast: CorridorCoverageForecast) -> str:
+    return authority_id((
+        "unflatten.corridor-coverage-forecast.v1", forecast.plan_id,
+        forecast.function_ea, forecast.source_native_key,
+        forecast.source_generation, forecast.dispatcher_ref,
+        forecast.dispatcher_anchor_ea, forecast.paths, forecast.covered_path_ids,
+        forecast.residual_path_ids, forecast.enumeration_complete,
+        forecast.semantic_exclusion_digests, forecast.semantic_exclusions,
+        forecast.semantic_exclusion_path_ids,
+    ))
+
+
+@lazy_identity(forecast_id=_corridor_coverage_forecast_id)
 @dataclass(frozen=True, slots=True)
 class CorridorCoverageForecast:
     """Sealed producer forecast for the exact corridor-path domain."""
 
-    forecast_id: str
+    forecast_id: str = dataclass_field(init=False, compare=False, repr=False)
     plan_id: str
     function_ea: int
     source_native_key: NativePreanalysisKey
@@ -1194,7 +1209,6 @@ class CorridorCoverageForecast:
     semantic_exclusion_path_ids: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def __post_init__(self) -> None:
-        _id(self.forecast_id, "forecast_id")
         _id(self.plan_id, "plan_id")
         _ea(self.function_ea, "function_ea")
         if type(self.source_native_key) is not NativePreanalysisKey:
@@ -1264,13 +1278,7 @@ class CorridorCoverageForecast:
             for path in paths
         ):
             raise ValueError("forecast path dispatcher identity drifted")
-        if self.forecast_id != authority_id((
-            "unflatten.corridor-coverage-forecast.v1", self.plan_id, self.function_ea,
-            self.source_native_key, self.source_generation, self.dispatcher_ref,
-            self.dispatcher_anchor_ea, self.paths, covered, residual,
-            self.enumeration_complete, digests, exclusions, exclusion_paths,
-        )):
-            raise ValueError("forecast_id does not match canonical forecast content")
+        verify_read_lazy_identities(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -3241,14 +3249,18 @@ class TopologyEdgeRelation:
         return self.role
 
 
+@lazy_identity(
+    expected_shape_digest=lambda record: authority_id(record.expected_edge_relations),
+    candidate_shape_digest=lambda record: authority_id(record.candidate_edge_relations),
+)
 @dataclass(frozen=True, slots=True)
 class TopologyEvidencePayload:
     subject_id: str
     predecessor_subject_ids: tuple[str, ...]
     successor_subject_ids: tuple[str, ...]
     reciprocal_edges: bool
-    expected_shape_digest: str
-    candidate_shape_digest: str
+    expected_shape_digest: str = dataclass_field(init=False, compare=False, repr=False)
+    candidate_shape_digest: str = dataclass_field(init=False, compare=False, repr=False)
     expected_edge_relations: tuple[TopologyEdgeRelation, ...] = ()
     candidate_edge_relations: tuple[TopologyEdgeRelation, ...] = ()
 
@@ -3261,18 +3273,12 @@ class TopologyEvidencePayload:
             object.__setattr__(self, name, values)
         if not isinstance(self.reciprocal_edges, bool):
             raise TypeError("reciprocal_edges must be a bool")
-        _id(self.expected_shape_digest, "expected_shape_digest")
-        _id(self.candidate_shape_digest, "candidate_shape_digest")
         for name in ("expected_edge_relations", "candidate_edge_relations"):
             relations = _tuple(getattr(self, name), name, sort=True)
             if any(type(value) is not TopologyEdgeRelation for value in relations):
                 raise TypeError(f"{name} must contain TopologyEdgeRelation values")
             object.__setattr__(self, name, relations)
-        if self.expected_edge_relations or self.candidate_edge_relations:
-            if self.expected_shape_digest != authority_id(self.expected_edge_relations):
-                raise ValueError("expected topology digest does not match edge relations")
-            if self.candidate_shape_digest != authority_id(self.candidate_edge_relations):
-                raise ValueError("candidate topology digest does not match edge relations")
+        verify_read_lazy_identities(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -5857,6 +5863,19 @@ def validate_phase_build_metrics(value: object) -> PhaseBuildMetrics:
     return value
 
 
+def _semantic_graph_inventory_digest(inventory: SemanticGraphInventory) -> str:
+    return semantic_graph_inventory_digest(
+        inventory.phase, inventory.graph_fingerprint, inventory.generation,
+        inventory.blocks, inventory.subjects, inventory.bindings,
+        inventory.effects, inventory.terminals, inventory.topology,
+        inventory.reachable_serials, inventory.entry_serial,
+        inventory.source_subject_ids, inventory.function_ea,
+        inventory.observed_route_topology_occurrences,
+        inventory.observed_lowered_conditional_topology_occurrences,
+    )
+
+
+@lazy_identity(inventory_digest=_semantic_graph_inventory_digest)
 @dataclass(frozen=True, slots=True)
 class SemanticGraphInventory:
     phase: UnflattenAuthorityPhase
@@ -5868,7 +5887,7 @@ class SemanticGraphInventory:
     effects: tuple[InventoryEffectSite, ...]
     terminals: tuple[InventoryTerminalSite, ...]
     topology: tuple[InventoryTopologyIncidence, ...]
-    inventory_digest: str
+    inventory_digest: str = dataclass_field(init=False, compare=False, repr=False)
     reachable_serials: tuple[int, ...]
     entry_serial: int
     source_subject_ids: tuple[str, ...]
@@ -6591,23 +6610,8 @@ class SemanticGraphInventory:
         }
         if topology_keys != expected_topology:
             raise ValueError("topology incidence does not match block topology")
-        # Check the digest last.  All semantic invariants, including replay of
-        # typed site bindings, must be checked against the live rows before a
-        # self-consistent (but forged) digest can make the inventory appear
-        # valid.
-        if type(self.inventory_digest) is not str:
-            raise TypeError("inventory_digest must be an exact string")
-        _id(self.inventory_digest, "inventory_digest")
-        expected = semantic_graph_inventory_digest(
-            self.phase, self.graph_fingerprint, self.generation, self.blocks,
-            self.subjects, self.bindings, self.effects, self.terminals, self.topology,
-            self.reachable_serials,
-            self.entry_serial, self.source_subject_ids, self.function_ea,
-            self.observed_route_topology_occurrences,
-            self.observed_lowered_conditional_topology_occurrences,
-        )
-        if self.inventory_digest != expected:
-            raise ValueError("inventory_digest does not match inventory content")
+        verify_read_lazy_identities(self)
+        record_inventory_validation()
         session = active_canonical_session() if active_facts() is None else None
         if session is not None:
             session.seal_inventory(self, _occurrence_guard(session, self))
@@ -7661,8 +7665,9 @@ class SemanticSafetyCase:
             raise ValueError("source subject partition contains a foreign subject")
         if source_subject_ids != self.source_inventory.source_subject_ids:
             raise ValueError("source subject partition does not match source_inventory")
+        source_id_set = frozenset(source_subject_ids)
         case_source_subjects = tuple(
-            subject for subject in self.subjects if subject.subject_id in set(source_subject_ids)
+            subject for subject in self.subjects if subject.subject_id in source_id_set
         )
         if case_source_subjects != self.source_inventory.subjects:
             raise ValueError("source subjects do not match source_inventory")
@@ -8146,17 +8151,20 @@ class PreparedUnflattenAuthority:
             raise ValueError("prepared case/source inventory partition differs")
         if tuple(binding.subject.subject_id for binding in self.source_bindings) != source_subject_ids:
             raise ValueError("source bindings must cover every case source subject exactly")
+        source_id_set = frozenset(source_subject_ids)
         source_subjects = tuple(
             subject for subject in self.projected_case.subjects
-            if subject.subject_id in set(source_subject_ids)
+            if subject.subject_id in source_id_set
         )
         if source_subjects != self.source_inventory.subjects:
             raise ValueError("prepared case source subjects differ from source inventory")
+        bindings_by_id: dict[object, list[PhaseSubjectBinding]] = {}
+        for binding in self.source_bindings:
+            bindings_by_id.setdefault(binding.subject.subject_id, []).append(binding)
         if any(
             binding.subject != subject
             for subject in source_subjects
-            for binding in self.source_bindings
-            if binding.subject.subject_id == subject.subject_id
+            for binding in bindings_by_id.get(subject.subject_id, ())
         ):
             raise ValueError("source binding subject identity does not match the projected source subject")
         if self.source_inputs is not None:
@@ -8881,6 +8889,7 @@ class ProjectedSemanticSitePhaseResult:
     __copy__ = _reject_site_record_copy; __deepcopy__ = _reject_site_record_copy; __reduce__ = _reject_site_record_copy
 
 
+@lazy_identity(preservation_id=projected_route_site_preservation_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class ProjectedRouteSitePreservation:
     authority_id: str
@@ -8889,17 +8898,17 @@ class ProjectedRouteSitePreservation:
     site_phase_result_id: str
     effect_result_ids: tuple[str, ...]
     terminal_result_ids: tuple[str, ...]
-    preservation_id: str
+    preservation_id: str = dataclass_field(init=False, compare=False, repr=False)
     def __init__(self, *args: object, **kwargs: object) -> None: del args, kwargs; raise TypeError("route site preservation records are binder-owned")
     def __post_init__(self) -> None:
-        for name in ("authority_id", "relation_id", "site_phase_result_id", "preservation_id"): _site_id(getattr(self, name), name)
+        for name in ("authority_id", "relation_id", "site_phase_result_id"): _site_id(getattr(self, name), name)
         if type(self.attempt_id) is not TransactionAttemptId: raise TypeError("attempt_id must be TransactionAttemptId")
         self.attempt_id.__post_init__()
         for name in ("effect_result_ids", "terminal_result_ids"):
             values = getattr(self, name)
             if type(values) is not tuple or values != tuple(sorted(set(values))): raise ValueError(f"{name} must be sorted and unique")
             for item in values: _site_id(item, f"{name} item")
-        if self.preservation_id != projected_route_site_preservation_id(self): raise ValueError("preservation ID mismatch")
+        verify_read_lazy_identities(self)
     __copy__ = _reject_site_record_copy; __deepcopy__ = _reject_site_record_copy; __reduce__ = _reject_site_record_copy
 
 
@@ -9087,12 +9096,17 @@ class SourceBoundRouteAuthority:
     __reduce__ = _reject_route_copy
 
 
+def _direct_route_realization_id(record: DirectRouteRealization) -> str:
+    return route_realization_id(("direct", record.feeder, record.old_target, record.new_target))
+
+
+@lazy_identity(relation_id=_direct_route_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class DirectRouteRealization:
     feeder: AnchoredBlockRef
     old_target: AnchoredBlockRef
     new_target: AnchoredBlockRef
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9103,16 +9117,24 @@ class DirectRouteRealization:
         _validate_route_ref_coherence(refs)
         if self.old_target.ref == self.new_target.ref:
             raise ValueError("direct route old and new targets must differ")
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id(("direct", self.feeder, self.old_target, self.new_target))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match direct route content")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy
     __reduce__ = _reject_route_copy
 
 
+def _shared_carrier_source_bypass_route_realization_id(record: SharedCarrierSourceBypassRouteRealization) -> str:
+    return route_realization_id((
+        "shared_carrier_source_bypass",
+        record.proof_source,
+        record.shared_feeder,
+        record.comparison_entry,
+        record.semantic_target,
+    ))
+
+
+@lazy_identity(relation_id=_shared_carrier_source_bypass_route_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class SharedCarrierSourceBypassRouteRealization:
     """One source-specific bypass of an exactly shared state-carrier feeder.
@@ -9127,7 +9149,7 @@ class SharedCarrierSourceBypassRouteRealization:
     shared_feeder: AnchoredBlockRef
     comparison_entry: AnchoredBlockRef
     semantic_target: AnchoredBlockRef
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9143,24 +9165,24 @@ class SharedCarrierSourceBypassRouteRealization:
         _validate_route_ref_coherence(refs)
         if len({item.ref for item in refs}) != 4:
             raise ValueError("shared-carrier source-bypass roles must be distinct")
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id((
-            "shared_carrier_source_bypass",
-            self.proof_source,
-            self.shared_feeder,
-            self.comparison_entry,
-            self.semantic_target,
-        ))
-        if self.relation_id != expected:
-            raise ValueError(
-                "relation_id does not match shared-carrier source-bypass content"
-            )
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy
     __reduce__ = _reject_route_copy
 
 
+def _retained_prefix_route_realization_id(record: RetainedPrefixRouteRealization) -> str:
+    return route_realization_id((
+        "retained_prefix",
+        record.proof_source,
+        record.delivery_owner,
+        record.old_target,
+        record.new_target,
+    ))
+
+
+@lazy_identity(relation_id=_retained_prefix_route_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class RetainedPrefixRouteRealization:
     """One preserved proof-source edge followed by a rewritten delivery edge.
@@ -9176,7 +9198,7 @@ class RetainedPrefixRouteRealization:
     delivery_owner: AnchoredBlockRef
     old_target: AnchoredBlockRef
     new_target: AnchoredBlockRef
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9194,29 +9216,25 @@ class RetainedPrefixRouteRealization:
             raise ValueError("retained-prefix proof source and delivery owner must differ")
         if self.old_target.ref == self.new_target.ref:
             raise ValueError("retained-prefix old and new targets must differ")
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id((
-            "retained_prefix",
-            self.proof_source,
-            self.delivery_owner,
-            self.old_target,
-            self.new_target,
-        ))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match retained-prefix content")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy
     __reduce__ = _reject_route_copy
 
 
+def _lowered_conditional_route_realization_id(record: LoweredConditionalRouteRealization) -> str:
+    return route_realization_id(("lowered_conditional", record.feeder, record.proof_source, record.old_target, record.arms))
+
+
+@lazy_identity(relation_id=_lowered_conditional_route_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class LoweredConditionalRouteRealization:
     feeder: AnchoredBlockRef
     proof_source: AnchoredBlockRef
     old_target: AnchoredBlockRef
     arms: tuple[RealizedConditionalArm, RealizedConditionalArm]
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9236,16 +9254,22 @@ class LoweredConditionalRouteRealization:
         if len({item.target.ref for item in arms}) != 2:
             raise ValueError("conditional arms must have distinct targets")
         object.__setattr__(self, "arms", tuple(sorted(arms, key=lambda item: item.role.value)))
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id(("lowered_conditional", self.feeder, self.proof_source, self.old_target, self.arms))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match conditional route content")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy
     __reduce__ = _reject_route_copy
 
 
+def _cloned_conditional_route_realization_id(record: ClonedConditionalRouteRealization) -> str:
+    return route_realization_id((
+        "cloned_conditional", record.feeder, record.proof_source, record.old_target,
+        record.replacement_clone, record.fallthrough_helper, record.arms,
+        record.creation_spec_digests,
+    ))
+
+
+@lazy_identity(relation_id=_cloned_conditional_route_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class ClonedConditionalRouteRealization:
     feeder: AnchoredBlockRef
@@ -9255,7 +9279,7 @@ class ClonedConditionalRouteRealization:
     fallthrough_helper: AnchoredBlockRef
     arms: tuple[RealizedConditionalArm, RealizedConditionalArm]
     creation_spec_digests: tuple[tuple[PlanBlockRef, str], ...]
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9303,14 +9327,7 @@ class ClonedConditionalRouteRealization:
         ):
             raise ValueError("creation digests must follow clone/helper plan order")
         object.__setattr__(self, "creation_spec_digests", digests)
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id((
-            "cloned_conditional", self.feeder, self.proof_source, self.old_target,
-            self.replacement_clone, self.fallthrough_helper, self.arms,
-            self.creation_spec_digests,
-        ))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match cloned conditional content")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy
@@ -9334,6 +9351,15 @@ def _validate_creation_spec_rows(
     return rows
 
 
+def _cloned_semantic_instruction_origin_id(record: ClonedSemanticInstructionOrigin) -> str:
+    return cloned_semantic_instruction_origin_id((
+        "cloned_semantic_instruction_origin", record.source_owner,
+        record.clone_owner, record.source_ordinal, record.projected_ordinal,
+        record.instruction_ea, record.observation_digest,
+    ))
+
+
+@lazy_identity(origin_id=_cloned_semantic_instruction_origin_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class ClonedSemanticInstructionOrigin:
     source_owner: AnchoredBlockRef
@@ -9342,7 +9368,7 @@ class ClonedSemanticInstructionOrigin:
     projected_ordinal: int
     instruction_ea: int | None
     observation_digest: str
-    origin_id: str
+    origin_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9358,20 +9384,25 @@ class ClonedSemanticInstructionOrigin:
         if self.instruction_ea is not None:
             _ea(self.instruction_ea, "instruction_ea")
         _id(self.observation_digest, "observation_digest")
-        _id(self.origin_id, "origin_id")
-        expected = cloned_semantic_instruction_origin_id((
-            "cloned_semantic_instruction_origin", self.source_owner,
-            self.clone_owner, self.source_ordinal, self.projected_ordinal,
-            self.instruction_ea, self.observation_digest,
-        ))
-        if self.origin_id != expected:
-            raise ValueError("origin_id does not match cloned semantic origin")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy
     __reduce__ = _reject_route_copy
 
 
+def _cloned_semantic_prefix_id(record: ClonedSemanticPrefix) -> str:
+    return cloned_semantic_prefix_id((
+        "cloned_semantic_prefix", record.ordinal, record.source_owner,
+        record.clone_owner, record.source_start_ordinal,
+        record.source_end_ordinal_exclusive, record.instruction_origins,
+        record.source_trailing_goto_ordinal,
+        record.projected_synthetic_goto_ordinal, record.projected_successor,
+        record.creation_spec_row,
+    ))
+
+
+@lazy_identity(prefix_id=_cloned_semantic_prefix_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class ClonedSemanticPrefix:
     ordinal: int
@@ -9384,7 +9415,7 @@ class ClonedSemanticPrefix:
     projected_synthetic_goto_ordinal: int
     projected_successor: AnchoredBlockRef
     creation_spec_row: tuple[PlanBlockRef, str]
-    prefix_id: str
+    prefix_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9427,23 +9458,21 @@ class ClonedSemanticPrefix:
                 or origin.projected_ordinal != ordinal
             ):
                 raise ValueError("prefix origins do not follow exact owner/ordinal order")
-        _id(self.prefix_id, "prefix_id")
-        expected = cloned_semantic_prefix_id((
-            "cloned_semantic_prefix", self.ordinal, self.source_owner,
-            self.clone_owner, self.source_start_ordinal,
-            self.source_end_ordinal_exclusive, self.instruction_origins,
-            self.source_trailing_goto_ordinal,
-            self.projected_synthetic_goto_ordinal, self.projected_successor,
-            self.creation_spec_row,
-        ))
-        if self.prefix_id != expected:
-            raise ValueError("prefix_id does not match cloned semantic prefix")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy
     __reduce__ = _reject_route_copy
 
 
+def _folded_conditional_route_realization_id(record: FoldedConditionalRouteRealization) -> str:
+    return route_realization_id((
+        "folded_conditional", record.feeder,
+        record.selected_target, record.discarded_target,
+    ))
+
+
+@lazy_identity(relation_id=_folded_conditional_route_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class FoldedConditionalRouteRealization:
     """One exact two-arm conditional folded to its selected existing arm."""
@@ -9451,7 +9480,7 @@ class FoldedConditionalRouteRealization:
     feeder: AnchoredBlockRef
     selected_target: AnchoredBlockRef
     discarded_target: AnchoredBlockRef
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9462,26 +9491,28 @@ class FoldedConditionalRouteRealization:
         _validate_route_ref_coherence(refs)
         if len({item.ref for item in refs}) != 3:
             raise ValueError("folded conditional roles must be distinct")
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id((
-            "folded_conditional", self.feeder,
-            self.selected_target, self.discarded_target,
-        ))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match folded conditional")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy
     __reduce__ = _reject_route_copy
 
 
+def _two_arm_direct_branch_route_realization_id(record: TwoArmDirectBranchRouteRealization) -> str:
+    return route_realization_id((
+        "two_arm_direct_branch", record.feeder, record.source_rewritten_arm,
+        record.projected_replacement_arm, record.untouched_arm,
+    ))
+
+
+@lazy_identity(relation_id=_two_arm_direct_branch_route_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class TwoArmDirectBranchRouteRealization:
     feeder: AnchoredBlockRef
     source_rewritten_arm: AnchoredBlockRef
     projected_replacement_arm: AnchoredBlockRef
     untouched_arm: AnchoredBlockRef
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9492,17 +9523,20 @@ class TwoArmDirectBranchRouteRealization:
         _validate_route_ref_coherence(refs)
         if self.source_rewritten_arm.ref == self.projected_replacement_arm.ref:
             raise ValueError("branch source and projected arms must differ")
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id((
-            "two_arm_direct_branch", self.feeder, self.source_rewritten_arm,
-            self.projected_replacement_arm, self.untouched_arm,
-        ))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match two-arm branch")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy; __deepcopy__ = _reject_route_copy; __reduce__ = _reject_route_copy
 
 
+def _branch_fallthrough_helper_route_realization_id(record: BranchFallthroughHelperRouteRealization) -> str:
+    return route_realization_id((
+        "branch_fallthrough_helper", record.feeder, record.source_fallthrough,
+        record.untouched_conditional_arm, record.helper, record.semantic_target,
+        record.creation_spec_digests,
+    ))
+
+
+@lazy_identity(relation_id=_branch_fallthrough_helper_route_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class BranchFallthroughHelperRouteRealization:
     feeder: AnchoredBlockRef
@@ -9511,7 +9545,7 @@ class BranchFallthroughHelperRouteRealization:
     helper: AnchoredBlockRef
     semantic_target: AnchoredBlockRef
     creation_spec_digests: tuple[tuple[PlanBlockRef, str], ...]
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9523,18 +9557,21 @@ class BranchFallthroughHelperRouteRealization:
         if type(self.helper.ref) is not PlanBlockRef:
             raise TypeError("branch helper must be a planned block")
         _validate_creation_spec_rows(self.creation_spec_digests, (self.helper.ref,))
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id((
-            "branch_fallthrough_helper", self.feeder, self.source_fallthrough,
-            self.untouched_conditional_arm, self.helper, self.semantic_target,
-            self.creation_spec_digests,
-        ))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match branch helper")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy; __deepcopy__ = _reject_route_copy; __reduce__ = _reject_route_copy
 
 
+def _cloned_route_corridor_realization_id(record: ClonedRouteCorridorRealization) -> str:
+    return route_realization_id((
+        "cloned_route_corridor", record.predecessor, record.proof_source,
+        record.descriptor_old_target, record.terminal_continuation,
+        record.source_corridor, record.cloned_corridor, record.semantic_target,
+        record.semantic_prefixes, record.creation_spec_digests,
+    ))
+
+
+@lazy_identity(relation_id=_cloned_route_corridor_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class ClonedRouteCorridorRealization:
     predecessor: AnchoredBlockRef
@@ -9546,7 +9583,7 @@ class ClonedRouteCorridorRealization:
     semantic_target: AnchoredBlockRef
     semantic_prefixes: tuple[ClonedSemanticPrefix, ...]
     creation_spec_digests: tuple[tuple[PlanBlockRef, str], ...]
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9592,19 +9629,21 @@ class ClonedRouteCorridorRealization:
             )
             if prefix.projected_successor != expected_successor:
                 raise ValueError("corridor prefix projected successor is incoherent")
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id((
-            "cloned_route_corridor", self.predecessor, self.proof_source,
-            self.descriptor_old_target, self.terminal_continuation,
-            self.source_corridor, self.cloned_corridor, self.semantic_target,
-            self.semantic_prefixes, self.creation_spec_digests,
-        ))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match route corridor")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy; __deepcopy__ = _reject_route_copy; __reduce__ = _reject_route_copy
 
 
+def _cloned_carrier_route_corridor_realization_id(record: ClonedCarrierRouteCorridorRealization) -> str:
+    return route_realization_id((
+        "cloned_carrier_route_corridor", record.proof_source,
+        record.physical_feeder, record.comparison_entry,
+        record.source_corridor, record.cloned_corridor, record.semantic_target,
+        record.semantic_prefixes, record.creation_spec_digests,
+    ))
+
+
+@lazy_identity(relation_id=_cloned_carrier_route_corridor_realization_id)
 @dataclass(frozen=True, slots=True, weakref_slot=True, init=False)
 class ClonedCarrierRouteCorridorRealization:
     """Exact carrier relation with distinct semantic and physical sources."""
@@ -9617,7 +9656,7 @@ class ClonedCarrierRouteCorridorRealization:
     semantic_target: AnchoredBlockRef
     semantic_prefixes: tuple[ClonedSemanticPrefix, ...]
     creation_spec_digests: tuple[tuple[PlanBlockRef, str], ...]
-    relation_id: str
+    relation_id: str = dataclass_field(init=False, compare=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -9672,15 +9711,7 @@ class ClonedCarrierRouteCorridorRealization:
                 or prefix.creation_spec_row != self.creation_spec_digests[index]
             ):
                 raise ValueError("carrier prefix does not follow the exact feeder clone")
-        _id(self.relation_id, "relation_id")
-        expected = route_realization_id((
-            "cloned_carrier_route_corridor", self.proof_source,
-            self.physical_feeder, self.comparison_entry,
-            self.source_corridor, self.cloned_corridor, self.semantic_target,
-            self.semantic_prefixes, self.creation_spec_digests,
-        ))
-        if self.relation_id != expected:
-            raise ValueError("relation_id does not match carrier corridor")
+        verify_read_lazy_identities(self)
 
     __copy__ = _reject_route_copy
     __deepcopy__ = _reject_route_copy

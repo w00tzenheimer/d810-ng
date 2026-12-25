@@ -413,8 +413,9 @@ def test_full_inventory_validation_is_reused_for_one_unmutated_occurrence() -> N
         metrics = session.metrics
 
     assert metrics.inventory_validations == 1
-    assert metrics.deep_validations == 1
-    assert metrics.wire_encodes == 1
+    # Nobody read the inventory digest, so validating it hashed nothing.
+    assert metrics.deep_validations == 0
+    assert metrics.wire_encodes == 0
     assert metrics.canonical_bytes_reuses == 0
 
 
@@ -496,14 +497,14 @@ def test_occurrence_stamps_are_attributed_to_inventory_seals() -> None:
         model.validate_semantic_graph_inventory(inventory)
         second = session.metrics.delta(first)
 
-    # First consumption: one failed seal check, one full validation whose
-    # digest costs one content-ID miss, then one seal mint.
+    # First consumption: one failed seal check, one full validation, then one
+    # seal mint.  Nobody read the digest, so no content ID is looked up.
     assert first.inventory_seal_checks == 1
     assert first.inventory_seal_hits == 0
     assert first.inventory_seal_mints == 1
     assert first.inventory_validations == 1
-    assert first.content_id_lookup_misses == 1
-    assert first.occurrence_stamps == 3
+    assert first.content_id_lookup_misses == 0
+    assert first.occurrence_stamps == 2
     assert first.occurrence_stamps == _stamp_partition(first)
     # Second consumption: exactly one seal check that hits, nothing else.
     assert second.inventory_seal_checks == 1
