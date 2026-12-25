@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, replace
+from types import MappingProxyType
 
 from d810.analyses.control_flow.semantic_route_evidence import (
     CanonicalSemanticEvidence,
@@ -1741,7 +1742,7 @@ def _route_witness(
 
 @dataclass(frozen=True, slots=True)
 class _ValidatedRouteSelection:
-    """One program-free proof bundle validated for one graph snapshot."""
+    """One proof bundle, free of mutable data, validated for one snapshot."""
 
     evidence: CanonicalSemanticEvidence
     snapshot: object | None
@@ -1772,13 +1773,42 @@ def _revalidate_canonical_evidence(evidence: CanonicalSemanticEvidence) -> None:
     CanonicalSemanticEvidence.__post_init__(evidence)
 
 
+def _is_deeply_immutable(value: object) -> bool:
+    """Return whether an instruction attribute can never change in place.
+
+    Only exact built-in types count. A subclass or an unknown object may carry
+    mutable state, so it is reported as mutable.
+
+    >>> _is_deeply_immutable((1, "ea", (2, None)))
+    True
+    >>> _is_deeply_immutable((1, [2]))
+    False
+    """
+    value_type = type(value)
+    if value_type in (type(None), bool, int, float, str, bytes):
+        return True
+    if value_type in (tuple, frozenset):
+        return all(_is_deeply_immutable(item) for item in value)
+    return False
+
+
 def _requires_per_selection_revalidation(
     evidence: CanonicalSemanticEvidence,
 ) -> bool:
-    """Return whether supported nested mutable program data is reachable."""
+    """Return whether a state-transform program reaches mutable data.
+
+    ``Instruction.attrs`` is a read-only view of a private dictionary, so only
+    a mutable value stored inside it can change after validation.
+    """
     return any(
-        proof.state_transform is not None and proof.state_transform.program
+        type(instruction.attrs) is not MappingProxyType
+        or not all(
+            _is_deeply_immutable(key) and _is_deeply_immutable(value)
+            for key, value in instruction.attrs.items()
+        )
         for proof in evidence.route_proofs
+        if proof.state_transform is not None
+        for instruction in proof.state_transform.program
     )
 
 
@@ -1818,18 +1848,15 @@ def _select_route_proof(
 
     if type(evidence) is not CanonicalSemanticEvidence:
         raise TypeError(f"{family} adapter requires canonical semantic evidence")
-    # A state-transform program reaches mutable Instruction.attrs through a
-    # supported mapping API, so those bundles deliberately retain the full
-    # validation on every selection. Program-free bundles have no such
-    # authority-semantic mutable descendant after opcode_attrs was removed
-    # from identity; bind their validation to the exact bundle, proof tuple,
-    # and graph snapshot. Matcher and cardinality checks still run below.
-    if _requires_per_selection_revalidation(evidence):
+    # Validation is bound to the exact bundle, proof tuple, and graph snapshot.
+    # A state-transform program may hold mutable values inside
+    # Instruction.attrs; such a bundle is never bound, so it is validated on
+    # every selection. Matcher and cardinality checks always run below.
+    if not _binding_matches(evidence, snapshot):
         reset_validated_route_selection()
         _revalidate_canonical_evidence(evidence)
-    elif not _binding_matches(evidence, snapshot):
-        _revalidate_canonical_evidence(evidence)
-        _bind_validated_route_selection(evidence, snapshot)
+        if not _requires_per_selection_revalidation(evidence):
+            _bind_validated_route_selection(evidence, snapshot)
     if not callable(matcher):
         raise TypeError("route adapter matcher must be callable")
     matches = tuple(proof for proof in evidence.route_proofs if matcher(proof))

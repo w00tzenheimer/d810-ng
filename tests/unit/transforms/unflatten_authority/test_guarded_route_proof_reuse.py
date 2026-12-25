@@ -38,9 +38,9 @@ def _spy():
     )
 
 
-def _program_evidence():
+def _program_evidence(attrs=None):
     proof = _state_transform_proof_with_attrs(
-        {"mutable": {"version": 1}},
+        {"mutable": {"version": 1}} if attrs is None else attrs,
         proof_id="producer-program-proof",
     )
     return routes.canonical_semantic_evidence_from_proofs(
@@ -61,17 +61,63 @@ def test_program_free_binding_revalidates_once(evidence):
     assert first is second is evidence.route_proofs[0]
 
 
-def test_program_bearing_bundle_always_revalidates():
-    evidence = _program_evidence()
+class _IntWithState(int):
+    """An int subclass, which can carry a mutable ``__dict__``."""
+
+
+def _validations_for_two_selections(evidence):
     snapshot = object()
     with _spy() as spy:
-        producer_api._select_route_proof(
-            evidence, _matcher(evidence), FAMILY, snapshot=snapshot
-        )
-        producer_api._select_route_proof(
-            evidence, _matcher(evidence), FAMILY, snapshot=snapshot
-        )
-    assert spy.call_count == 2
+        for _ in range(2):
+            selected = producer_api._select_route_proof(
+                evidence, _matcher(evidence), FAMILY, snapshot=snapshot
+            )
+            assert selected is evidence.route_proofs[0]
+    return spy.call_count
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {},
+        {
+            "backend": "hexrays",
+            "ea": 0x180001000,
+            "unprojected_source": True,
+            "address_stack_refs": (8, 16),
+        },
+        {"nested": (1, ("a", None), frozenset({2}))},
+    ],
+)
+def test_program_with_immutable_attrs_validates_once(attrs):
+    assert _validations_for_two_selections(_program_evidence(attrs)) == 1
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [{"mutable": {"version": 1}}, {"mutable": [1]}, {"nested": (1, [2])}],
+)
+def test_program_with_mutable_attrs_always_revalidates(attrs):
+    assert _validations_for_two_selections(_program_evidence(attrs)) == 2
+
+
+@pytest.mark.parametrize(
+    "value", [object(), _IntWithState(1), bytearray(b"a"), (1, {2})]
+)
+def test_unknown_or_mutable_attr_values_are_not_immutable(value):
+    assert not producer_api._is_deeply_immutable(value)
+
+
+def test_mutable_bundle_drops_an_earlier_binding(evidence):
+    snapshot = object()
+    producer_api._select_route_proof(
+        evidence, _matcher(evidence), FAMILY, snapshot=snapshot
+    )
+    mutable = _program_evidence()
+    producer_api._select_route_proof(
+        mutable, _matcher(mutable), FAMILY, snapshot=snapshot
+    )
+    assert producer_api._validated_route_selection is None
 
 
 def test_program_attrs_mutation_is_caught_on_next_selection():
