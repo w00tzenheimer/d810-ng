@@ -1,9 +1,7 @@
-"""Tests for mba_serializer module (IDA-free unit tests).
+"""Snapshot contracts of the MBA serializer, on hand-built instructions.
 
-Since ``mba_to_block_snapshots`` requires ``ida_hexrays`` at runtime,
-unit tests focus on the import guard behavior and the module-level
-contract.  Full integration tests that exercise the serializer with
-a real MBA belong in ``tests/system/``.
+They cover the import guard, the exported names, and the recorded shape of
+instructions that use the real SDK opcode numbers.
 """
 
 from __future__ import annotations
@@ -13,8 +11,8 @@ import json
 import sys
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest import mock
 
+import ida_hexrays
 import pytest
 
 
@@ -47,7 +45,7 @@ class TestMbaSerializerImportGuard:
             sys.modules.pop("d810.hexrays.mba_serializer", None)
             mod = importlib.import_module("d810.hexrays.mba_serializer")
             with pytest.raises(RuntimeError, match="requires ida_hexrays"):
-                mod.mba_to_block_snapshots(mock.MagicMock())
+                mod.mba_to_block_snapshots(object())
         finally:
             if saved is not None:
                 sys.modules["ida_hexrays"] = saved
@@ -126,16 +124,16 @@ class _FakeIhr:
     mop_fn = 13
     mop_p = 14
     mop_sc = 15
-    m_mov = 4
-    m_nop = 1
-    m_goto = 55
-    m_call = 56
-    m_icall = 57
-    m_jz = 58
-    m_jcnd = 59
-    m_ret = 60
-    m_jtbl = 61
-    m_sub = 62
+    m_mov = ida_hexrays.m_mov
+    m_nop = ida_hexrays.m_nop
+    m_goto = ida_hexrays.m_goto
+    m_call = ida_hexrays.m_call
+    m_icall = ida_hexrays.m_icall
+    m_jz = ida_hexrays.m_jz
+    m_jcnd = ida_hexrays.m_jcnd
+    m_ret = ida_hexrays.m_ret
+    m_jtbl = ida_hexrays.m_jtbl
+    m_sub = ida_hexrays.m_sub
     IPROP_ASSERT = 0x80
     BLT_NONE = 0
     BLT_STOP = 1
@@ -148,15 +146,15 @@ class _FakeIhr:
     def get_mreg_name(register: int, size: int) -> str:
         if size == 0:
             return {
-                4: "m_mov",
-                55: "fps^3",
-                56: "m_call",
-                57: "m_icall",
-                58: "m_jz",
-                59: "m_jcnd",
-                60: "m_ret",
-                61: "m_jtbl",
-                62: "m_sub",
+                ida_hexrays.m_mov: "m_mov",
+                ida_hexrays.m_goto: "fps^3",
+                ida_hexrays.m_call: "m_call",
+                ida_hexrays.m_icall: "m_icall",
+                ida_hexrays.m_jz: "m_jz",
+                ida_hexrays.m_jcnd: "m_jcnd",
+                ida_hexrays.m_ret: "m_ret",
+                ida_hexrays.m_jtbl: "m_jtbl",
+                ida_hexrays.m_sub: "m_sub",
             }.get(register, "")
         return {16: "rdx", 24: "rcx", 72: "r8"}.get(register, f"r{register}")
 
@@ -1103,18 +1101,26 @@ class TestMbaSerializerInstructionMeta:
             )
             assert source_inventory.graph_fingerprint == materialization.graph_fingerprint
             assert source_inventory.inventory_digest
-            with mock.patch.object(
-                route_model,
-                "bind_canonical_semantic_evidence_result",
-                wraps=route_model.bind_canonical_semantic_evidence_result,
-            ) as source_binder:
+            source_binds = []
+            bind_source = route_model.bind_canonical_semantic_evidence_result
+
+            def _counting_bind(*args, **kwargs):
+                source_binds.append(args)
+                return bind_source(*args, **kwargs)
+
+            with monkeypatch.context() as patched:
+                patched.setattr(
+                    route_model,
+                    "bind_canonical_semantic_evidence_result",
+                    _counting_bind,
+                )
                 authority = bind.bind_source_route_authority(
                     proposal=proposal,
                     source_inventory=source_inventory,
                     source_materialization=materialization,
                 )
             assert type(authority) is model.SourceBoundRouteAuthorityAccepted
-            assert source_binder.call_count == 1
+            assert len(source_binds) == 1
             assert authority.authority.source_fingerprint == source_inventory.graph_fingerprint
             assert authority.authority.source_inventory_digest == source_inventory.inventory_digest
         finally:

@@ -6,7 +6,6 @@ Tests the full flow from action definition to registration and discovery.
 from __future__ import annotations
 
 from d810.core import typing
-from unittest.mock import MagicMock
 
 from d810.ui.actions import D810ActionHandler
 
@@ -137,18 +136,25 @@ class TestActionFrameworkIntegration:
                 # Use state
                 return 1 if self._state.is_ready() else 0
 
-        # Create mock state
-        mock_state = MagicMock()
-        mock_state.is_ready.return_value = True
+        class State:
+            """Report readiness and count how often it was asked."""
+
+            calls = 0
+
+            def is_ready(self) -> bool:
+                self.calls += 1
+                return True
+
+        state = State()
 
         # Instantiate action
-        action = TestAction(mock_state)
-        assert action._state is mock_state
+        action = TestAction(state)
+        assert action._state is state
 
         # Execute action
-        result = action.execute(MagicMock())
+        result = action.execute(object())
         assert result == 1
-        mock_state.is_ready.assert_called_once()
+        assert state.calls == 1
 
     def test_backward_compatibility_with_old_actions(self):
         """Test that the framework doesn't break existing pseudocode_actions.py."""

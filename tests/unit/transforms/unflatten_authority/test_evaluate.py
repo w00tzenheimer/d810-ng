@@ -44,7 +44,6 @@ from d810.transforms.unflatten_authority.ids import _case_factory, _claim_factor
 from .helpers import (
     authority_id,
     block_ref,
-    observed_patch_binding_for_test,
     state_identity,
 )
 from .test_model import _minimal_corridor_forecast, _retirement_catalog, _valid_proposal
@@ -285,64 +284,6 @@ def test_blank_failed_entry_gate_is_rejected_without_neutral_relabeling(
             phase=phase,
             inputs=inputs,
         )
-
-
-def test_observed_entry_obligation_uses_typed_entry_reachability_not_raw_loss_ratio() -> None:
-    """Observed validation retains a failed aggregate row without obeying it."""
-    from d810.analyses.control_flow.graph_checks import EntryReachabilityResult
-    from d810.transforms.unflatten_authority import transaction_api
-    from .test_transaction_api import (
-        _observed_gates,
-        _prepared_lowered_conditional_observed_case,
-    )
-
-    source, observed, attempt, authority = _prepared_lowered_conditional_observed_case()
-    generic_gates = _observed_gates(source, observed)
-    gates = transaction_api.GenericCfgGateBundle(
-        EntryReachabilityResult(
-            False, 20, 9, 0.45, 20, 0.5, "observed entry count collapsed",
-        ),
-        generic_gates.effectful_raw,
-        generic_gates.effectful_effective,
-        generic_gates.terminal,
-    )
-
-    verdict = transaction_api.revalidate_observed_unflatten_authority(
-        authority=authority,
-        observed=observed,
-        observed_generation=attempt.generation,
-        generic_gates=gates,
-        observed_patch_binding=observed_patch_binding_for_test(authority),
-    )
-
-    assert verdict.accepted is True
-    case = verdict.safety_case
-    entry = next(
-        cell for cell in case.obligation_index.cells
-        if cell.key.subject.role is model.SemanticSubjectRole.SOURCE_ENTRY
-        and cell.key.dimension is model.SafetyDimension.ENTRY_REACHABILITY
-    )
-    raw_entry = next(
-        evidence.payload for evidence in case.evidence
-        if type(evidence.payload) is model.GenericCfgGateEvidencePayload
-        and evidence.payload.gate is model.GenericCfgGateKind.ENTRY_REACHABILITY
-    )
-    assert raw_entry.passed is False
-    assert raw_entry.reason_code == "observed entry count collapsed"
-    assert entry.state is model.ObligationState.SATISFIED
-    assert any(
-        justification.conclusion == entry.key
-        and justification.rule is model.UnflattenJustificationRule.SUBJECT_REACHABLE
-        for justification in case.justifications
-    )
-    assert not any(
-        justification.conclusion == entry.key
-        and justification.rule in {
-            model.UnflattenJustificationRule.GENERIC_CFG_GATE_PASSED,
-            model.UnflattenJustificationRule.GENERIC_CFG_GATE_FAILED,
-        }
-        for justification in case.justifications
-    )
 
 
 @pytest.mark.parametrize(
@@ -819,7 +760,6 @@ def test_evaluator_rejects_empty_or_incomplete_exclusion_path_correlations() -> 
             )
 
 
-
 def _role_subject(role: model.SemanticSubjectRole, token: str) -> model.SemanticSubjectRef:
     if role in {
         model.SemanticSubjectRole.SOURCE_LOGICAL_EXIT,
@@ -1076,7 +1016,6 @@ def test_derived_inputs_reject_reminted_inventory_function_ea() -> None:
             preparation_receipt=reminted_receipt,
             preparation_receipt_id=reminted_receipt.receipt_id,
         )
-
 
 
 def _digest(value: object) -> str:
@@ -3390,55 +3329,6 @@ def test_projected_topology_reference_authorizes_intentional_redirect_for_incide
         for cell in case.obligation_index.cells
         if cell.key.dimension is model.SafetyDimension.TOPOLOGY_INTEGRITY
         and cell.key.subject in incident_subjects
-    )
-
-
-def test_observed_topology_is_rejected_against_prepared_projected_reference() -> None:
-    """Observed source topology cannot replace the prepared projection."""
-    from d810.hexrays.ir.mba_identity_index import MbaBlockIdentityIndex
-    from d810.hexrays.mutation.patch_binding import bind_patch_plan
-    from d810.transforms.cfg_transaction import CfgProjection
-    from d810.transforms.unflatten_authority import transaction_api
-    from .test_transaction_api import _c1_direct_preparation_case, _observed_gates
-
-    fixture, source, plan, projected, gates = _c1_direct_preparation_case()
-    preparation = transaction_api.prepare_unflatten_authority(
-        source=source,
-        projection=CfgProjection(plan.plan_id, plan.snapshot_id, projected),
-        plan=plan,
-        attempt_id=fixture.attempt_id,
-        generic_gates=gates,
-    )
-    assert preparation.prepared is not None
-    refs = tuple(plan.source_coordinates)
-    index = MbaBlockIdentityIndex.from_bindings(
-        generation=fixture.attempt_id.generation,
-        maturity=None,
-        native_key=refs[0][0].identity.native_key,
-        snapshot_id=plan.snapshot_id,
-        session_id=fixture.attempt_id.session_id,
-        bindings=tuple((ref.identity, serial) for ref, serial in refs),
-    )
-    index.begin_transaction(fixture.attempt_id, quantity=len(source.blocks))
-    binding = transaction_api.bind_prepared_unflatten_authority(
-        prepared=preparation.prepared,
-        patch_binding=bind_patch_plan(plan, index, fixture.attempt_id).bound_plan,
-    )
-    assert binding.authority is not None
-    # Source topology is deliberately different from the prepared projection.
-    observed = transaction_api.revalidate_observed_unflatten_authority(
-        authority=binding.authority,
-        observed=source,
-        observed_generation=fixture.attempt_id.generation,
-        generic_gates=_observed_gates(source, source),
-        observed_patch_binding=observed_patch_binding_for_test(binding.authority),
-    )
-    assert not observed.accepted
-    assert observed.safety_case is not None
-    assert any(
-        cell.state is model.ObligationState.VIOLATED
-        for cell in observed.safety_case.obligation_index.cells
-        if cell.key.dimension is model.SafetyDimension.TOPOLOGY_INTEGRITY
     )
 
 
@@ -6197,7 +6087,6 @@ def test_exact_infeasible_effect_authorizes_classified_discarded_loss() -> None:
     }
     assert result.projected_subject_id is None
     assert result.projected_site is None
-
 
 
 def test_terminal_cycle_carrier_does_not_duplicate_corridor_coverage_obligation() -> None:

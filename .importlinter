@@ -20,6 +20,82 @@ source_modules =
     tests.unit
 forbidden_modules =
     d810.ui
+# Only the plain Python UI modules, which hold the logic that unit tests are
+# meant to cover. Every module here must also be listed in the contract below,
+# which keeps it free of Qt, Hex-Rays and optimizer code.
+ignore_imports =
+    tests.unit.** -> d810.ui.about_logic
+    tests.unit.** -> d810.ui.actions.base
+    tests.unit.** -> d810.ui.actions.export_disasm_logic
+    tests.unit.** -> d810.ui.actions.export_microcode_logic
+    tests.unit.** -> d810.ui.actions.export_to_c_logic
+    tests.unit.** -> d810.ui.actions_logic
+    tests.unit.** -> d810.ui.config_v2_editing_commands
+    tests.unit.** -> d810.ui.config_v2_editing_logic
+    tests.unit.** -> d810.ui.diagnostics_capture_logic
+    tests.unit.** -> d810.ui.extensions_logic
+    tests.unit.** -> d810.ui.filterable_catalog_logic
+    tests.unit.** -> d810.ui.gui_automation_logic
+    tests.unit.** -> d810.ui.panel_density_logic
+    tests.unit.** -> d810.ui.pass_tree_logic
+    tests.unit.** -> d810.ui.path_controls_logic
+    tests.unit.** -> d810.ui.project_config_logic
+    tests.unit.** -> d810.ui.stats_logic
+    tests.unit.** -> d810.ui.workbench_build_workspace_logic
+    tests.unit.** -> d810.ui.workbench_canvas_graphics_logic
+    tests.unit.** -> d810.ui.workbench_canvas_logic
+    tests.unit.** -> d810.ui.workbench_canvas_models
+    tests.unit.** -> d810.ui.workbench_canvas_palette_logic
+    tests.unit.** -> d810.ui.workbench_diagnostics_commands
+    tests.unit.** -> d810.ui.workbench_diagnostics_logic
+    tests.unit.** -> d810.ui.workbench_logic
+    tests.unit.** -> d810.ui.workbench_pipeline_schedule
+    tests.unit.** -> d810.ui.workbench_recipe_logic
+    tests.unit.** -> d810.ui.workbench_structured_details_logic
+    tests.unit.** -> d810.ui.workbench_workflow_logic
+    tests.unit.** -> d810.ui.workbench_workspace_layout_logic
+
+[importlinter:contract:unit-tested-ui-stays-plain]
+name = UI modules covered by unit tests must stay plain Python
+type = forbidden
+source_modules =
+    d810.ui.about_logic
+    d810.ui.actions.base
+    d810.ui.actions.export_disasm_logic
+    d810.ui.actions.export_microcode_logic
+    d810.ui.actions.export_to_c_logic
+    d810.ui.actions_logic
+    d810.ui.config_v2_editing_commands
+    d810.ui.config_v2_editing_logic
+    d810.ui.diagnostics_capture_logic
+    d810.ui.extensions_logic
+    d810.ui.filterable_catalog_logic
+    d810.ui.gui_automation_logic
+    d810.ui.panel_density_logic
+    d810.ui.pass_tree_logic
+    d810.ui.path_controls_logic
+    d810.ui.project_config_logic
+    d810.ui.stats_logic
+    d810.ui.workbench_build_workspace_logic
+    d810.ui.workbench_canvas_graphics_logic
+    d810.ui.workbench_canvas_logic
+    d810.ui.workbench_canvas_models
+    d810.ui.workbench_canvas_palette_logic
+    d810.ui.workbench_diagnostics_commands
+    d810.ui.workbench_diagnostics_logic
+    d810.ui.workbench_logic
+    d810.ui.workbench_pipeline_schedule
+    d810.ui.workbench_recipe_logic
+    d810.ui.workbench_structured_details_logic
+    d810.ui.workbench_workflow_logic
+    d810.ui.workbench_workspace_layout_logic
+forbidden_modules =
+    d810.hexrays
+    d810.optimizers
+    ida_kernwin
+    PyQt5
+    PySide6
+    sip
 
 [importlinter:contract:unit-tests-no-optimizers]
 name = Unit tests must not import optimizers modules
