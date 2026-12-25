@@ -700,6 +700,27 @@ class PatternOptimizer(InstructionOptimizer):
                 return new_ins
         return None
 
+    def depends_only_on_instruction(
+        self, ins: ida_hexrays.minsn_t, maturity: int
+    ) -> bool:
+        """Return whether only the direct match can apply to ``ins``.
+
+        The tracker fallback reads surrounding code, so an instruction it may
+        handle is never skipped. See :meth:`_resolve_ast_with_tracker`.
+        """
+        if len(self.rules) == 0 or (
+            ins.opcode not in self._allowed_root_opcodes
+            and not self._canonical_fallback_rules_by_root_shape
+        ):
+            # The attempt ends at once; remembering it would cost more.
+            return False
+        return (
+            not self._use_tracker_resolution_fallback
+            or ins.opcode not in self._tracker_resolution_opcodes
+            or maturity <= ida_hexrays.MMAT_PREOPTIMIZED
+            or self._storage_version(ins.d) is None
+        )
+
     def _resolve_ast_with_tracker(
         self,
         blk: ida_hexrays.mblock_t,

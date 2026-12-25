@@ -5,6 +5,7 @@ from dataclasses import replace
 import ida_hexrays
 
 from d810.backends.mba.native_mba_term_view import NativeMbaTermView
+from d810.mba.attempt_observation import begin_outcome_capture, end_outcome_capture
 from d810.mba.provider_outcome import (
     MbaProviderKind,
     MbaProviderOutcome,
@@ -53,11 +54,13 @@ class ChainSimplificationRule(InstructionOptimizationRule):
         if not self._provider_outcome_capture_enabled():
             self.provider_outcome_history.clear()
         self._provider_outcome_capture_depth += 1
+        begin_outcome_capture()
 
     def end_provider_outcome_capture(self) -> None:
         if self._provider_outcome_capture_depth <= 0:
             raise RuntimeError("provider outcome capture was not active")
         self._provider_outcome_capture_depth -= 1
+        end_outcome_capture()
 
     @staticmethod
     def _native_profile_metadata(profile) -> dict[str, object]:
@@ -311,3 +314,7 @@ class ChainOptimizer(InstructionOptimizer):
             ida_hexrays.m_add,
             ida_hexrays.m_sub,
         }
+
+    def depends_only_on_instruction(self, ins, maturity: int) -> bool:
+        """Chain rules fold the operands of the instruction itself."""
+        return ins.opcode in self._allowed_root_opcodes
