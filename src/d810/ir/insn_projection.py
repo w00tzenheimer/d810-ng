@@ -221,7 +221,11 @@ class _VarnodeProjector:
             temp = self.one(mop)
             if temp is not None:
                 nodes.append(temp)
-            child_nodes = (*self.input_nodes(mop.sub_l), *self.input_nodes(mop.sub_r))
+            child_nodes = tuple(
+                node
+                for child in (mop.sub_l, mop.sub_r, *mop.args)
+                for node in self.input_nodes(child)
+            )
             if child_nodes:
                 nodes.extend(child_nodes)
             else:
@@ -294,6 +298,7 @@ class _SequenceProjector:
         self._subinsn_lowered.add(key)
         left = self.one(mop.sub_l)
         right = self.one(mop.sub_r)
+        arg_nodes = tuple(node for arg in mop.args for node in self.input_nodes(arg))
         temp = self._subinsn_temps.get(key)
         if temp is None:
             temp = Varnode(Space.TEMP, self._next_temp, self._infer_temp_size(mop))
@@ -304,6 +309,7 @@ class _SequenceProjector:
             inputs = tuple(vn for vn in (left,) if vn is not None)
         else:
             inputs = tuple(vn for vn in (left, right) if vn is not None)
+        inputs = (*inputs, *arg_nodes)
         if not inputs:
             inputs = _stack_ref_nodes(mop)
         attrs = self.parent_attrs()

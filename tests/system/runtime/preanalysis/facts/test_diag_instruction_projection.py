@@ -417,3 +417,25 @@ def test_project_diag_instruction_stx_recovers_address_stkoff_canonically():
     assert d_operand.sub_l.stkoff == 0x7F0
     assert d_operand.stack_refs == (0x7F0,)
     assert canonical.attrs["address_stack_refs"] == (0x7F0,)
+
+
+@pytest.mark.parametrize("with_callinfo", [True, False])
+def test_diag_nested_call_keeps_its_arguments(with_callinfo: bool) -> None:
+    sub_insn = {"opcode": 56, "opcode_name": "m_call"}
+    sub_insn["l"] = {"type": "mop_v", "type_num": 6, "size": 8, "global_ea": "0x40"}
+    if with_callinfo:
+        sub_insn["d"] = {
+            "type": "mop_f",
+            "type_num": 8,
+            "size": 8,
+            "args": [_diag_meta_S(0x28)],
+        }
+
+    operand = parse_diag_meta_operand(
+        {"type": "mop_d", "type_num": 4, "size": 8, "sub_instruction": sub_insn}
+    )
+
+    assert operand is not None
+    assert operand.stack_refs == ()
+    expected = (OperandKind.STACK,) if with_callinfo else (OperandKind.UNKNOWN,)
+    assert tuple(arg.kind for arg in operand.args) == expected

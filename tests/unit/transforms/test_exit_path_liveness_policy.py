@@ -205,3 +205,38 @@ def test_router_boundary_liveness_ignores_uses_confined_to_bypassed_router() -> 
         )
         == set()
     )
+
+
+def _call_args() -> tuple[MopSnapshot, ...]:
+    return (_stk(_LIVE),)
+
+
+def test_nested_call_argument_is_a_use() -> None:
+    call = MopSnapshot(
+        size=8,
+        kind=OperandKind.SUBINSN,
+        sub_kind=InsnKind.CALL,
+        args=_call_args(),
+    )
+    low = MopSnapshot(
+        size=4, kind=OperandKind.SUBINSN, sub_kind=InsnKind.VALUE, sub_l=call
+    )
+    block = _b(1, (), (), (replace(_use_stk(0x1000, _STATE), l=low),))
+
+    generated, _killed = _block_gen_kill(block, _STATE)
+
+    assert ("stk", _LIVE) in generated
+
+
+def test_top_level_call_argument_is_a_use() -> None:
+    call = InsnSnapshot(
+        opcode=56,
+        ea=0x1000,
+        operands=(),
+        d=MopSnapshot(size=4, kind=OperandKind.ARG_LIST, args=_call_args()),
+        kind=InsnKind.CALL,
+    )
+
+    generated, _killed = _block_gen_kill(_b(1, (), (), (call,)), _STATE)
+
+    assert ("stk", _LIVE) in generated
