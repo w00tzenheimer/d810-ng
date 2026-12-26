@@ -103,6 +103,7 @@ def _capture_mop_snapshot_without_ida():
             mop_b=6, mop_v=7, mop_l=8, mop_c=9, mop_f=10, mop_h=11,
             m_call=12, NOSIZE=-1,
         ),
+        "InsnKind": InsnKind,
         "OperandKind": OperandKind,
         "ValueOpKind": ValueOpKind,
         "_operand_kind_from_hexrays": lambda _t: OperandKind.SUBINSN,

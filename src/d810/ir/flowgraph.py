@@ -170,7 +170,9 @@ class MopSnapshot:
     sub_r: "MopSnapshot | None" = None
     # Function call argument lists (Hex-Rays mop_f) projected as nested
     # portable operands. The ARG_LIST operand itself remains provenance; these
-    # children are the analysis surface.
+    # children are the analysis surface. A SUBINSN whose ``sub_kind`` is CALL
+    # carries its arguments here too; they are not repeated in ``stack_refs``.
+    # A single UNKNOWN child means the arguments could not be obtained.
     args: tuple["MopSnapshot", ...] = ()
 
     def __post_init__(self) -> None:

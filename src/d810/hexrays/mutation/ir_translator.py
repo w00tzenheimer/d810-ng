@@ -413,6 +413,25 @@ def _capture_rotate_helper_subinstruction(
     return operation, value, count
 
 
+def _capture_nested_call_args(
+    inner: object,
+    lvar_stkoff_map: dict[int, int] | None,
+) -> tuple[CfgMopSnapshot, ...]:
+    """Capture the arguments of a call nested inside another operand.
+
+    The argument list hangs off the call's ``d`` operand (``mop_f``).  Without
+    it, return one ``UNKNOWN`` operand so the reads are not reported as absent.
+    """
+    callinfo_mop = getattr(inner, "d", None)
+    if (
+        getattr(callinfo_mop, "t", None) != ida_hexrays.mop_f
+        or getattr(callinfo_mop, "f", None) is None
+    ):
+        return (CfgMopSnapshot(kind=OperandKind.UNKNOWN),)
+    captured = capture_mop_snapshot(callinfo_mop, lvar_stkoff_map)
+    return () if captured is None else captured.args
+
+
 def capture_mop_snapshot(
     mop: "ida_hexrays.mop_t",
     lvar_stkoff_map: dict[int, int] | None = None,
@@ -457,6 +476,7 @@ def capture_mop_snapshot(
         inner = getattr(mop, "d", None)
         sub_kind = sub_value_op_kind = sub_raw_opcode = sub_predicate_kind = None
         sub_l = sub_r = None
+        args: tuple[CfgMopSnapshot, ...] = ()
         if inner is not None:
             rotate = _capture_rotate_helper_subinstruction(
                 inner,
@@ -498,6 +518,8 @@ def capture_mop_snapshot(
             )
             sub_l = capture_mop_snapshot(getattr(inner, "l", None), lvar_stkoff_map)
             sub_r = capture_mop_snapshot(getattr(inner, "r", None), lvar_stkoff_map)
+            if sub_kind is InsnKind.CALL:
+                args = _capture_nested_call_args(inner, lvar_stkoff_map)
         return CfgMopSnapshot(
             t=t,
             size=size,
@@ -508,6 +530,7 @@ def capture_mop_snapshot(
             sub_predicate_kind=sub_predicate_kind,
             sub_l=sub_l,
             sub_r=sub_r,
+            args=args,
             kind=kind,
         )
     if t == ida_hexrays.mop_a:
