@@ -24,11 +24,13 @@ import ida_funcs
 import ida_hexrays
 import ida_name
 
-IMAGE_BASE = 0x180000000
-TEXT_RVA = 0x1000
-DATA_RVA = 0x2000
-FILE_ALIGN = 0x200
-SECTION_ALIGN = 0x1000
+from tests.system.helpers.synthetic_pe import (
+    DATA_RVA,
+    IMAGE_BASE,
+    TEXT_RVA,
+    rip_relative as _rip,
+    write_pe,
+)
 
 COUNTER = DATA_RVA + 0x00
 FIXED_POINTER = DATA_RVA + 0x40
@@ -49,11 +51,6 @@ FUNCTIONS = {
     "restore_pointer": TEXT_RVA + 0x1C0,
     "tail_through_restored": TEXT_RVA + 0x1E0,
 }
-
-
-def _rip(opcode: bytes, at: int, target: int) -> bytes:
-    """Encode *opcode* followed by a RIP-relative displacement."""
-    return opcode + struct.pack("<i", target - (at + len(opcode) + 4))
 
 
 def _overlap() -> bytes:
@@ -101,45 +98,18 @@ def _bodies() -> dict[str, bytes]:
 
 
 def _build_pe(destination: pathlib.Path) -> None:
-    text = bytearray(b"\xcc" * FILE_ALIGN)
-    for name, body in _bodies().items():
-        offset = FUNCTIONS[name] - TEXT_RVA
-        text[offset : offset + len(body)] = body
-    data = bytearray(FILE_ALIGN)
-    struct.pack_into("<Q", data, COUNTER - DATA_RVA, 0x1122334455667788)
-    for pointer in (FIXED_POINTER, WRITTEN_POINTER, RESTORED_POINTER):
-        struct.pack_into(
-            "<Q", data, pointer - DATA_RVA, IMAGE_BASE + FUNCTIONS["read_counter"]
-        )
-
-    dos = bytearray(0x40)
-    dos[:2] = b"MZ"
-    struct.pack_into("<I", dos, 0x3C, 0x40)
-    coff = struct.pack("<HHIIIHH", 0x8664, 2, 0, 0, 0, 0xF0, 0x2022)
-    optional = struct.pack(
-        "<HBBIIIIIQIIHHHHHHIIIIHHQQQQII",
-        0x20B, 14, 0, FILE_ALIGN, FILE_ALIGN, 0,
-        FUNCTIONS["set_written_pointer"], TEXT_RVA,
-        IMAGE_BASE, SECTION_ALIGN, FILE_ALIGN,
-        6, 0, 0, 0, 6, 0, 0,
-        0x3000, FILE_ALIGN, 0, 2, 0,
-        0x100000, 0x1000, 0x100000, 0x1000, 0, 16,
-    ) + bytes(16 * 8)  # fmt: skip
-
-    def section(name: bytes, rva: int, raw: int, flags: int) -> bytes:
-        return name.ljust(8, b"\0") + struct.pack(
-            "<IIIIIIHHI", FILE_ALIGN, rva, FILE_ALIGN, raw, 0, 0, 0, 0, flags
-        )
-
-    headers = (
-        bytes(dos)
-        + b"PE\0\0"
-        + coff
-        + optional
-        + section(b".text", TEXT_RVA, FILE_ALIGN, 0x60000020)
-        + section(b".data", DATA_RVA, 2 * FILE_ALIGN, 0xC0000040)
+    target = struct.pack("<Q", IMAGE_BASE + FUNCTIONS["read_counter"])
+    write_pe(
+        destination,
+        code={FUNCTIONS[name]: body for name, body in _bodies().items()},
+        data={
+            COUNTER: struct.pack("<Q", 0x1122334455667788),
+            FIXED_POINTER: target,
+            WRITTEN_POINTER: target,
+            RESTORED_POINTER: target,
+        },
+        entry_rva=FUNCTIONS["set_written_pointer"],
     )
-    destination.write_bytes(headers.ljust(FILE_ALIGN, b"\0") + text + data)
 
 
 @pytest.fixture(scope="class")
