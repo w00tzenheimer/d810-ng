@@ -123,6 +123,7 @@ def parse_diag_meta_operand(meta_node: Mapping | None) -> MopSnapshot | None:
     sub_value_op_kind: ValueOpKind | None = None
     sub_predicate_kind = None
     sub_raw_opcode: int | None = None
+    call_args: tuple[MopSnapshot, ...] = ()
     if kind is OperandKind.SUBINSN:
         sub_insn = meta_node.get("sub_instruction")
         if not isinstance(sub_insn, Mapping):
@@ -142,6 +143,13 @@ def parse_diag_meta_operand(meta_node: Mapping | None) -> MopSnapshot | None:
         sub_r = parse_diag_meta_operand(sub_insn.get("r"))
         sub_d = parse_diag_meta_operand(sub_insn.get("d"))
         validate_operand_shape(sub_name, l=sub_l, r=sub_r, d=sub_d)
+        if sub_kind is InsnKind.CALL:
+            # A nested call keeps its arguments on the call's ``d`` operand.
+            call_args = (
+                sub_d.args
+                if sub_d is not None and sub_d.kind is OperandKind.ARG_LIST
+                else (MopSnapshot(kind=OperandKind.UNKNOWN),)
+            )
         sub_value_op_kind = value_op_kind_for_opcode_name(sub_name)
         sub_predicate_kind = predicate_for_opcode_name(sub_name)
     elif kind is OperandKind.ADDRESS:
@@ -177,7 +185,7 @@ def parse_diag_meta_operand(meta_node: Mapping | None) -> MopSnapshot | None:
         sub_predicate_kind=sub_predicate_kind,
         sub_l=sub_l,
         sub_r=sub_r,
-        args=args,
+        args=args or call_args,
     )
 
 

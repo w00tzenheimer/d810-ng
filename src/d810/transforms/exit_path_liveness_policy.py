@@ -16,7 +16,7 @@ from d810.analyses.control_flow.branch_witness import (
 )
 from d810.core import logging
 from d810.ir.block_identity import block_label
-from d810.ir.flowgraph import InsnKind, PredicateKind
+from d810.ir.flowgraph import InsnKind, OperandKind, PredicateKind
 from d810.ir.storage_identity import (
     StorageIdentityKind,
     storage_identity_from_mop_snapshot,
@@ -83,6 +83,8 @@ def _variable_keys(operand: object) -> set[tuple[str, int]]:
             found.add(("stk", int(stkoff)))
         for attr in ("sub_l", "sub_r", "sub_operand"):
             _walk(getattr(cur, attr, None))
+        for arg in getattr(cur, "args", ()) or ():
+            _walk(arg)
         sub_insn = getattr(cur, "sub_instruction", None)
         if sub_insn is not None:
             _walk(getattr(sub_insn, "l", None))
@@ -226,12 +228,16 @@ def _block_gen_kill(block: object, state_var_stkoff: int | None):
     for insn in getattr(block, "insn_snapshots", ()) or ():
         if getattr(insn, "is_assert", False):
             continue
+        dest = getattr(insn, "d", None)
+        operands = [getattr(insn, "l", None), getattr(insn, "r", None)]
+        # A top-level call keeps its argument list in ``d``; those are reads.
+        if getattr(dest, "kind", None) is OperandKind.ARG_LIST:
+            operands.append(dest)
         # Uses first (a use in the same instruction is not killed by its own def).
-        for operand in (getattr(insn, "l", None), getattr(insn, "r", None)):
+        for operand in operands:
             for key in _variable_keys(operand):
                 if key != state_key and key not in kill:
                     gen.add(key)
-        dest = getattr(insn, "d", None)
         key = _variable_key(dest)
         if key is not None and key != state_key:
             kill.add(key)
