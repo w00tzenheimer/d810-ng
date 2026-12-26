@@ -60,6 +60,7 @@ class SimpleFlatteningCleanupUnflattener(ComposedUnflatteningRule):
     def __init__(self) -> None:
         super().__init__()
         self._family = SimpleFlatteningCleanupFamily()
+        self._family.enable_router_state_copies()
         self._planner = UnflatteningPlanner()
         self._actual_pass_count = 0
         self._current_tracked_maturity = -1

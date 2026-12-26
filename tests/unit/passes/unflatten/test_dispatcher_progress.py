@@ -445,3 +445,19 @@ def test_unchanged_round_memo_is_bounded_and_resets_per_function():
 
     memo.reset_all()
     assert memo.find(_round_inputs(func_ea=0x402000)) is None
+
+
+def test_a_graph_gets_one_cleanup_turn():
+    ledger = DispatcherProgressLedger()
+
+    assert ledger.take_cleanup_turn(0x401000, _MAT, "graph")
+    assert not ledger.take_cleanup_turn(0x401000, _MAT, "graph")
+    assert ledger.take_cleanup_turn(0x401000, _MAT, "changed graph")
+    assert ledger.take_cleanup_turn(0x402000, _MAT, "graph")
+
+    ledger.reset_function(0x401000)
+    assert ledger.take_cleanup_turn(0x401000, _MAT, "graph")
+    assert not ledger.take_cleanup_turn(0x402000, _MAT, "graph")
+
+    ledger.reset_all()
+    assert ledger.take_cleanup_turn(0x402000, _MAT, "graph")

@@ -185,7 +185,7 @@ from d810.ir.block_identity import (
     NativeEaInterval,
     StableBlockIdentity,
 )
-from d810.ir.flowgraph import BlockKind
+from d810.ir.flowgraph import BlockKind, FlowGraph
 from d810.ir.maturity import IRMaturity
 from d810.ir.storage_identity import StorageIdentity, StorageIdentityKind
 from d810.hexrays.observability import (
@@ -193,6 +193,9 @@ from d810.hexrays.observability import (
     request_capture_mba_snapshot,
 )
 from d810.hexrays.utils.hexrays_formatters import maturity_to_string
+from d810.optimizers.microcode.flow.flattening.cleanup_live_evidence import (
+    router_state_copy_move_is_pending,
+)
 from d810.optimizers.microcode.flow.flattening.unflattening_rule_lifecycle import (
     ComposedUnflatteningRule,
 )
@@ -2155,6 +2158,31 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
                 "unflat: indirect materialization registration failed", exc_info=True
             )
 
+    def _yields_to_router_state_copy(
+        self,
+        mba: "ida_hexrays.mba_t",
+        flow_graph: FlowGraph,
+        maturity: IRMaturity,
+        graph_fingerprint: str,
+    ) -> bool:
+        """Let the cleanup rule move a state copy out of the router first.
+
+        Redirects skip the router and everything it computes.  A register that
+        the router loads for a leaf would be lost.  The cleanup rule gets one
+        turn for each graph, so recovery still runs when that rule is disabled
+        or its change is refused.
+        """
+        if maturity is not IRMaturity.GLOBAL_ANALYZED:
+            return False
+        if not router_state_copy_move_is_pending(mba, flow_graph):
+            return False
+        if not self._dispatcher_progress.take_cleanup_turn(
+            flow_graph.func_ea, maturity, graph_fingerprint
+        ):
+            return False
+        logger.info("unflat: waiting for a router state copy to move")
+        return True
+
     def optimize(self, blk: "ida_hexrays.mblock_t") -> int:
         # Bind the live mba FIRST: the base
         # ComposedUnflatteningRule only *annotates* ``self.mba`` and the cfg
@@ -2244,6 +2272,10 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
             or canonical_composition_ready
             or materialized_computed_goto_profile
         )
+        if rejected_plan_deferral_enabled and self._yields_to_router_state_copy(
+            mba, source.flow_graph, portable_maturity, graph_fingerprint
+        ):
+            return 0
         (
             ordinary_excluded_dispatcher_identities,
             transient_deferred_dispatcher_identities,

@@ -6,16 +6,30 @@ from collections.abc import Sequence
 
 import ida_hexrays
 
+from d810.analyses.value_flow.router_state_copy import (
+    RouterAccess,
+    RouterStateCopy,
+    find_router_state_copies,
+)
 from d810.core.log_aggregates import FakeLoopCheckAggregator
+from d810.evaluator.hexrays_microcode.instruction_capture_backend import (
+    HexRaysInstructionCaptureBackend,
+)
 from d810.evaluator.hexrays_microcode.tracker import (
     MopTracker,
     get_all_possibles_values,
 )
+from d810.hexrays.mutation.ir_translator import capture_insn_snapshot
 from d810.hexrays.utils.hexrays_formatters import format_minsn_t, maturity_to_string
+from d810.ir.flowgraph import FlowGraph
 from d810.passes.fake_jump import (
     FakeJumpPredFix,
     resolve_fake_jump_target,
     should_skip_fake_jump_predecessor,
+)
+from d810.passes.router_state_copy import (
+    RouterStateCopyEvidence,
+    build_router_state_copy_modifications,
 )
 from d810.passes.single_iteration import (
     DEFAULT_MAX_MAGIC,
@@ -1249,3 +1263,87 @@ def collect_live_single_iteration_convert_fixes(
         fixes_by_block.pop(block_serial, None)
 
     return tuple(fixes_by_block[key] for key in sorted(fixes_by_block))
+
+
+def _router_copy_instruction(
+    mba: ida_hexrays.mba_t, copy: RouterStateCopy
+) -> ida_hexrays.minsn_t | None:
+    """Return the live instruction that ``copy`` describes."""
+    insn = mba.get_mblock(copy.head_serial).head
+    for _ in range(copy.ordinal):
+        if insn is None:
+            return None
+        insn = insn.next
+    if insn is None or int(insn.ea) != copy.insn_ea:
+        return None
+    if int(insn.opcode) != copy.opcode or insn.d.t != ida_hexrays.mop_r:
+        return None
+    if int(insn.d.r) != copy.register or int(insn.d.size) != copy.size:
+        return None
+    return insn
+
+
+def _router_access(
+    mba: ida_hexrays.mba_t, copy: RouterStateCopy, insn: ida_hexrays.minsn_t
+) -> RouterAccess:
+    """Ask Hex-Rays what each block does with the register and the state.
+
+    Its lists include accesses that no instruction shows, such as the return
+    value at the function end, the registers a call reads or destroys, and
+    memory that a store through a pointer may change.
+    """
+    head = mba.get_mblock(copy.head_serial)
+    register = ida_hexrays.mlist_t()
+    head.append_def_list(register, insn.d, ida_hexrays.MUST_ACCESS)
+    state = ida_hexrays.mlist_t()
+    head.append_use_list(state, insn.l, ida_hexrays.MUST_ACCESS)
+    may_read: set[int] = set()
+    must_write: set[int] = set()
+    state_may_change: set[int] = set()
+    for serial in range(mba.qty):
+        block = mba.get_mblock(serial)
+        block.make_lists_ready()
+        if block.maybuse.has_common(register):
+            may_read.add(serial)
+        if block.mustbdef.includes(register):
+            must_write.add(serial)
+        if block.maybdef.has_common(state):
+            state_may_change.add(serial)
+    return RouterAccess(
+        frozenset(may_read), frozenset(must_write), frozenset(state_may_change)
+    )
+
+
+def collect_live_router_state_copies(
+    mba: ida_hexrays.mba_t, graph: FlowGraph
+) -> tuple[RouterStateCopyEvidence, ...]:
+    """Collect router state copies and what the blocks do with them."""
+    evidence: list[RouterStateCopyEvidence] = []
+    for copy in find_router_state_copies(graph):
+        insn = _router_copy_instruction(mba, copy)
+        if insn is None:
+            continue
+        capture = HexRaysInstructionCaptureBackend()
+        body = capture.body_from_snapshots(
+            (capture_insn_snapshot(insn),),
+            source_blocks=(copy.head_serial,),
+            capture_id=f"router_state_copy:{copy.head_serial}:{copy.insn_ea:x}",
+        )
+        evidence.append(
+            RouterStateCopyEvidence(
+                copy=copy,
+                access=_router_access(mba, copy, insn),
+                body=None if capture.validate_body(body) else body,
+            )
+        )
+    return tuple(evidence)
+
+
+def router_state_copy_move_is_pending(
+    mba: ida_hexrays.mba_t, graph: FlowGraph
+) -> bool:
+    """Return whether the cleanup rule can move or remove a router state copy."""
+    return any(
+        build_router_state_copy_modifications(graph, evidence)
+        for evidence in collect_live_router_state_copies(mba, graph)
+    )
