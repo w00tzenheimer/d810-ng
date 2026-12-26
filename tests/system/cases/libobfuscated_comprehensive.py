@@ -721,6 +721,7 @@ NESTED_DISPATCHER_CASES = [
         function="nested_simple",
         description="Simple nested dispatcher with outer/inner state machines",
         project="example_libobfuscated.json",
+        semantic_reference="samples/src/c/nested_dispatchers.c",
         must_change=True,
     ),
     DeobfuscationCase(
@@ -728,18 +729,22 @@ NESTED_DISPATCHER_CASES = [
         description="Deeply nested dispatchers (3 levels: L1 -> L2 -> L3)",
         project="example_libobfuscated.json",
         state_cff_min_state_constant=0,
-        must_change=True,
+        # Left flattened (d81-1gdw), but it must still compute the same results.
+        semantic_reference="samples/src/c/nested_dispatchers.c",
+        must_change=False,
     ),
     DeobfuscationCase(
         function="nested_parallel",
         description="Parallel nested dispatchers at same nesting level",
         project="example_libobfuscated.json",
+        semantic_reference="samples/src/c/nested_dispatchers.c",
         must_change=True,
     ),
     DeobfuscationCase(
         function="nested_shared_blocks",
         description="Dispatcher with shared internal blocks",
         project="example_libobfuscated.json",
+        # No semantic_reference: the source function never returns.
         must_change=True,
     ),
 ]

@@ -4163,6 +4163,95 @@ def test_emits_back_edge_redirect_and_entry_bridge(_seam) -> None:
     assert (0, 2, 10) in gotos
 
 
+def _inner_dispatcher_graph(reentry_state: int) -> FlowGraph:
+    """An inner state machine whose handler returns through an outer dispatcher."""
+
+    return FlowGraph(
+        blocks={
+            0: _b(0, (1,), ()),
+            1: _b(1, (2,), (0,), (_mov_state(0x1000, 0x10),)),
+            2: _b(2, (3, 9), (1, 10)),  # outer dispatcher
+            3: _b(3, (4,), (2,)),
+            4: _b(4, (10, 20), (3,)),  # inner dispatcher, entered only from 3
+            9: _exit_block(9, (2, 20)),
+            10: _b(10, (2,), (4,), (_mov_state(0x1400, reentry_state),)),
+            20: _b(20, (9,), (4,)),
+        },
+        entry_serial=0,
+        func_ea=0x1000,
+    )
+
+
+@pytest.mark.parametrize(
+    ("reentry_state", "expected"),
+    [
+        # 3 -> 4 is used again with state 0x20: 0x10 must not be bound to it.
+        (0x20, set()),
+        # The state never changes, so the edge always selects handler 10.
+        (0x10, {(3, 4, 10)}),
+    ],
+)
+def test_entry_edge_reentered_with_a_changed_state_is_not_an_entry(
+    _seam, reentry_state, expected,
+) -> None:
+    misbound: list[tuple[int, int]] = []
+    mods = build_state_write_redirects(
+        _inner_dispatcher_graph(reentry_state),
+        _disp({0x10: 10, 0x20: 20}, exit_block=9),
+        (),
+        dispatcher_entry_serial=4,
+        pre_header_serial=3,
+        initial_state=0x10,
+        state_var_stkoff=_STATE,
+        misbound_entry_edges=misbound,
+    )
+    assert {(m.from_serial, m.old_target, m.new_target) for m in mods} == expected
+    assert misbound == ([] if expected else [(3, 10)])
+
+
+def test_handler_hinted_as_pre_header_follows_its_own_state(_seam) -> None:
+    fg = FlowGraph(
+        blocks={
+            0: _b(0, (2,), (), (_mov_state(0x1000, 0x10),)),
+            2: _b(2, (10, 20, 30), (0, 10, 20)),
+            10: _b(10, (2,), (2,), (_mov_state(0x1400, 0x20),)),
+            20: _b(20, (2,), (2,), (_mov_state(0x1800, 0x30),)),
+            30: _b(30, (99,), (2,)),
+            99: _exit_block(99, (30,)),
+        },
+        entry_serial=0,
+        func_ea=0x1000,
+    )
+    dispatcher = _disp({0x10: 10, 0x20: 20, 0x30: 30}, exit_block=99)
+    mods = build_state_write_redirects(
+        fg,
+        dispatcher,
+        recover_state_write_transitions(
+            fg, dispatcher, _STATE, dispatcher_entry_serial=2
+        ),
+        dispatcher_entry_serial=2,
+        pre_header_serial=20,  # wrong: 20 is the handler that selects state 0x30
+        initial_state=0x10,
+        state_var_stkoff=_STATE,
+        strict_pre_header_prologue=True,
+    )
+    assert {(m.from_serial, m.new_target) for m in mods} == {
+        (0, 10), (10, 20), (20, 30),
+    }
+
+
+def test_emit_leaves_function_intact_when_entry_edge_is_a_loop_edge(_seam) -> None:
+    plan = emit_minimal_unflatten(
+        _inner_dispatcher_graph(0x20),
+        _disp({0x10: 10, 0x20: 20}, exit_block=9),
+        state_var_stkoff=_STATE,
+        dispatcher_entry_serial=4,
+        pre_header_serial=3,
+        initial_state=0x10,
+    )
+    assert not graph_modifications(plan)
+
+
 def test_state_redirect_abstains_when_dispatcher_coordinate_is_not_source_edge(
     _seam,
 ) -> None:

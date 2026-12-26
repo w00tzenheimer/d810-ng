@@ -161,3 +161,36 @@ def test_oracle_rejects_nonterminating_candidate(monkeypatch: pytest.MonkeyPatch
     assert ok is False
     assert "timed out" in detail
     assert "0.01" in detail
+
+
+_TWO_ARGUMENT_SOURCE = """
+int scale(int input, int depth)
+{
+    while (depth-- > 0) input += 10;
+    return input;
+}
+"""
+
+
+def _two_argument_after(step: str) -> str:
+    return f"""
+__int64 __fastcall scale(unsigned int a1, int a2)
+{{
+    while ( a2 > 0 )
+    {{
+        a1 += {step};
+        --a2;
+    }}
+    return a1;
+}}
+"""
+
+
+@requires_cc
+@pytest.mark.parametrize(("step", "expected"), [("0xA", True), ("0xB", False)])
+def test_oracle_compares_functions_with_several_arguments(step, expected):
+    ok, detail = check_semantic_equivalence(
+        _two_argument_after(step), "scale", _TWO_ARGUMENT_SOURCE
+    )
+    assert ok is expected, detail
+    assert expected or "input=-256 depth=1 " in detail
