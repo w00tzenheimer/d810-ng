@@ -4209,6 +4209,37 @@ def test_entry_edge_reentered_with_a_changed_state_is_not_an_entry(
     assert misbound == ([] if expected else [(3, 10)])
 
 
+def test_handler_hinted_as_pre_header_follows_its_own_state(_seam) -> None:
+    fg = FlowGraph(
+        blocks={
+            0: _b(0, (2,), (), (_mov_state(0x1000, 0x10),)),
+            2: _b(2, (10, 20, 30), (0, 10, 20)),
+            10: _b(10, (2,), (2,), (_mov_state(0x1400, 0x20),)),
+            20: _b(20, (2,), (2,), (_mov_state(0x1800, 0x30),)),
+            30: _b(30, (99,), (2,)),
+            99: _exit_block(99, (30,)),
+        },
+        entry_serial=0,
+        func_ea=0x1000,
+    )
+    dispatcher = _disp({0x10: 10, 0x20: 20, 0x30: 30}, exit_block=99)
+    mods = build_state_write_redirects(
+        fg,
+        dispatcher,
+        recover_state_write_transitions(
+            fg, dispatcher, _STATE, dispatcher_entry_serial=2
+        ),
+        dispatcher_entry_serial=2,
+        pre_header_serial=20,  # wrong: 20 is the handler that selects state 0x30
+        initial_state=0x10,
+        state_var_stkoff=_STATE,
+        strict_pre_header_prologue=True,
+    )
+    assert {(m.from_serial, m.new_target) for m in mods} == {
+        (0, 10), (10, 20), (20, 30),
+    }
+
+
 def test_emit_leaves_function_intact_when_entry_edge_is_a_loop_edge(_seam) -> None:
     plan = emit_minimal_unflatten(
         _inner_dispatcher_graph(0x20),

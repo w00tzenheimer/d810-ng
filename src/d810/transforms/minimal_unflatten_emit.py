@@ -874,6 +874,29 @@ def _writes_storage(
     return int(start) <= int(wanted) < int(start) + max(1, int(destination.size))
 
 
+def _last_state_write(
+    block: object, state_var_stkoff: int | None, state_var_reg: int | None,
+) -> InsnSnapshot | None:
+    """Return the last instruction in ``block`` that writes the state variable."""
+
+    return next(
+        (
+            instruction for instruction in reversed(block.insn_snapshots)
+            if _writes_storage(instruction, state_var_stkoff, state_var_reg)
+        ),
+        None,
+    )
+
+
+def _written_state(write: InsnSnapshot | None) -> int | None:
+    """Return the literal state stored by ``write``, if it stores one."""
+
+    if write is None or write.kind is not InsnKind.MOV:
+        return None
+    value = _mop_number_value(write.l)
+    return None if value is None else int(value) & 0xFFFFFFFF
+
+
 def _successors_after_redirects(
     flow_graph: FlowGraph, modifications: Iterable[object],
 ) -> dict[int, set[int]]:
@@ -938,18 +961,10 @@ def _changed_state_reentry(
         block = flow_graph.get_block(serial)
         if block is None:
             continue
-        write = next(
-            (
-                instruction for instruction in reversed(block.insn_snapshots)
-                if _writes_storage(instruction, state_var_stkoff, state_var_reg)
-            ),
-            None,
-        )
+        write = _last_state_write(block, state_var_stkoff, state_var_reg)
         if write is None:
             pending.extend(predecessors.get(serial, ()))
-            continue
-        value = _mop_number_value(write.l) if write.kind is InsnKind.MOV else None
-        if value is None or (int(value) ^ int(initial_state)) & 0xFFFFFFFF:
+        elif _written_state(write) != int(initial_state) & 0xFFFFFFFF:
             return serial
     return None
 
@@ -8528,12 +8543,21 @@ def build_state_write_redirects(
                     transitions, int(first.target_block)
                 )
             )
+            # A block hinted as the pre-header can be a handler that stores
+            # another state.  That state selects its target, not the initial one.
+            initial = int(initial_state) & 0xFFFFFFFF
+            bridges: dict[int, set[int]] = {initial: set()}
             for entry_pred in sorted(prologue_preds):
+                block = flow_graph.get_block(entry_pred)
+                written = None if block is None else _written_state(
+                    _last_state_write(block, state_var_stkoff, state_var_reg)
+                )
+                delivered = initial if written is None else written
                 writer = _changed_state_reentry(
                     flow_graph,
                     entry_pred,
                     int(disp),
-                    int(initial_state),
+                    delivered,
                     planned=mods,
                     state_var_stkoff=state_var_stkoff,
                     state_var_reg=state_var_reg,
@@ -8544,16 +8568,24 @@ def build_state_write_redirects(
                     if misbound_entry_edges is not None:
                         misbound_entry_edges.append((entry_pred, writer))
                     return []
-            if not (
-                suppress_legacy_endpoint_bridges and branch_witness_map is None
-            ):
+                bridges.setdefault(delivered, set()).add(entry_pred)
+            for delivered, sources in bridges.items():
+                target = (
+                    int(first.target_block)
+                    if delivered == initial
+                    else _resolve_state_target(delivered)
+                )
+                if target is None or (
+                    suppress_legacy_endpoint_bridges and branch_witness_map is None
+                ):
+                    continue
                 _apply_entry_bridge(
                     flow_graph,
                     dispatcher,
                     disp,
-                    int(first.target_block),
-                    int(initial_state) & 0xFFFFFFFF,
-                    prologue_preds,
+                    target,
+                    delivered,
+                    sources,
                     state_var_stkoff,
                     branch_witness_map,
                     branch_witness_emu,
@@ -8562,7 +8594,7 @@ def build_state_write_redirects(
                     multi_entry_entry_bridge_safe,
                     entry_bridge_cut_exit_path_uses,
                     entry_endpoint_liveness_carriers,
-                    initial_state_write_witness,
+                    initial_state_write_witness if delivered == initial else None,
                     _add,
                 )
 
