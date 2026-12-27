@@ -13,6 +13,8 @@ from idaapi import (
     dr_W,
     get_byte,
     get_dword,
+    get_item_head,
+    get_item_size,
     get_qword,
     get_word,
     is_loaded,
@@ -67,27 +69,50 @@ def segment_is_read_only(addr: int) -> bool:
     return (s.perm & SEGPERM_READ) != 0 and (s.perm & SEGPERM_WRITE) == 0
 
 
-def is_never_written_var(address: int) -> bool:
-    """Check if a variable at address is never written to by any code.
+def never_written_item_end(address: int, size: int = 1) -> int | None:
+    """Return the end of the data item holding a read, or None if code writes it.
 
-    Unlike is_read_only_inited_var(), this does NOT require the segment
-    to be read-only. It only checks that no code writes to this address,
-    making it suitable for detecting opaque constant tables in writable
-    segments (e.g., volatile globals used in OLLVM obfuscation).
+    A global that anything writes is not a constant: the database holds only its
+    initial value, and the global keeps whatever was stored last between calls.
+    The whole item counts, so one written element bars its table.  Segment
+    permissions are not consulted; a never-written global in a writable segment
+    (for example a volatile OLLVM opaque constant) still qualifies.
 
-    Note: we intentionally do NOT call ``is_loaded(address)`` here.
-    ``idaapi.is_loaded`` returns True whenever the address has bytes
-    present in the IDB, which is the normal case for global variables
-    in ``.data``.  Rejecting loaded addresses would make this function
-    always return False for the exact variables we need to resolve.
+    Table readers use the returned end to check each item once.
+
+    Args:
+        address: Linear address of the read.
+        size: Width of the read in bytes.
+
+    Returns:
+        The first address after the checked bytes, or None when a direct write
+        to any of them is known.
     """
-    ref_finder = xrefblk_t()
-    is_ok = ref_finder.first_to(address, XREF_DATA)
-    while is_ok:
-        if ref_finder.type == dr_W:
-            return False
-        is_ok = ref_finder.next_to()
-    return True
+    start = min(get_item_head(address), address)
+    end = max(start + get_item_size(start), address + max(size, 1))
+    for ea in range(start, end):
+        ref_finder = xrefblk_t()
+        is_ok = ref_finder.first_to(ea, XREF_DATA)
+        while is_ok:
+            if ref_finder.type == dr_W:
+                return None
+            is_ok = ref_finder.next_to()
+    return end
+
+
+def is_never_written_var(address: int, size: int = 1) -> bool:
+    """Return whether no code writes the global read at *address*.
+
+    See :func:`never_written_item_end`.
+    """
+    return never_written_item_end(address, size) is not None
+
+
+def fetch_constant_global(address: int, size: int) -> int | None:
+    """Read a global from the database, or None when code writes it."""
+    if not is_never_written_var(address, size):
+        return None
+    return fetch_idb_value(address, size)
 
 
 def is_read_only_inited_var(address: int) -> bool:
@@ -105,10 +130,4 @@ def is_read_only_inited_var(address: int) -> bool:
         return False
     if is_loaded(address):
         return False
-    ref_finder = xrefblk_t()
-    is_ok = ref_finder.first_to(address, XREF_DATA)
-    while is_ok:
-        if ref_finder.type == dr_W:
-            return False
-        is_ok = ref_finder.next_to()
-    return True
+    return is_never_written_var(address)

@@ -25,7 +25,6 @@ def _evidence(**changes: object) -> GlobalConstEvidence:
         "item_kind": GlobalItemKind.DATA,
         "has_direct_write": False,
         "reaching_write": False,
-        "initializer_stable_at_read": False,
         "value": 0x12345678,
         "value_is_pointer_like": False,
     }
@@ -69,7 +68,7 @@ def _item_evidence(**changes: object) -> GlobalItemConstEvidence:
         (
             _item_evidence(has_direct_write=True),
             False,
-            GlobalConstReason.DIRECT_WRITE_WITHOUT_STABLE_READ,
+            GlobalConstReason.DIRECT_WRITE,
         ),
         (
             _item_evidence(readable=False),
@@ -151,22 +150,10 @@ def test_global_item_constness_does_not_require_a_concrete_read(
             False,
             False,
             False,
-            GlobalConstReason.DIRECT_WRITE_WITHOUT_STABLE_READ,
+            GlobalConstReason.DIRECT_WRITE,
         ),
         (
-            _evidence(
-                writable=True,
-                has_direct_write=True,
-                initializer_stable_at_read=True,
-            ),
-            GlobalConstPolicy.STRICT,
-            False,
-            True,
-            False,
-            GlobalConstReason.INITIALIZER_STABLE_AT_READ,
-        ),
-        (
-            _evidence(reaching_write=True, initializer_stable_at_read=True),
+            _evidence(reaching_write=True),
             GlobalConstPolicy.STRICT,
             False,
             False,
@@ -289,10 +276,9 @@ def test_pointer_filter_does_not_create_persistent_const_permission() -> None:
     decision = decide_global_const_read(
         _evidence(
             writable=True,
-            initializer_stable_at_read=True,
             value_is_pointer_like=True,
         ),
-        GlobalConstPolicy.STRICT,
+        GlobalConstPolicy.AGGRESSIVE_NO_DIRECT_WRITES,
     )
 
     assert decision.can_inline_read is False

@@ -106,7 +106,7 @@ from d810.hexrays.utils.hexrays_helpers import (
     equal_mops_ignore_size,
     get_mop_index,
 )
-from d810.hexrays.utils.ida_utils import is_never_written_var, fetch_idb_value
+from d810.hexrays.utils.ida_utils import fetch_constant_global, is_never_written_var
 
 emulator_log = getLogger(__name__)
 
@@ -1608,6 +1608,10 @@ class MicroCodeInterpreter(object):
                 raise WritableMemoryReadException(
                     "ldx {0:x} (writable -> return None)".format(load_address)
                 )
+            elif not is_never_written_var(load_address, ins.d.size):
+                raise WritableMemoryReadException(
+                    "ldx {0:x} (code writes it -> return None)".format(load_address)
+                )
             else:
                 memory_value = idaapi.get_qword(load_address)
                 if emulator_log.debug_on:
@@ -1930,15 +1934,19 @@ class MicroCodeInterpreter(object):
                 if (value := environment.lookup(mop)) is not None:
                     return value
                 # Fallback: if the variable is never written to, read from IDB
-                if is_never_written_var(mop.g):
-                    memory_value = fetch_idb_value(mop.g, mop.size)
-                    if memory_value is not None:
-                        return memory_value & AND_TABLE[mop.size]
+                memory_value = fetch_constant_global(mop.g, mop.size)
+                if memory_value is not None:
+                    return memory_value & AND_TABLE[mop.size]
                 self.abstain_causes.note(CAUSE_GLOBAL_NOT_SEEDED)
                 raise EmulationException(
                     "Variable for mop_v at 0x{0:X} (size={1}) is not defined".format(
                         mop.g, mop.size
                     )
+                )
+            elif not is_never_written_var(mop.g, mop.size):
+                self.abstain_causes.note(CAUSE_GLOBAL_NOT_SEEDED)
+                raise EmulationException(
+                    "Variable for mop_v at 0x{0:X} is written by code".format(mop.g)
                 )
             else:
                 memory_value = idaapi.get_qword(mop.g)

@@ -2045,18 +2045,14 @@ def _fetch_idb_value(address: int, size: int) -> int | None:
     return _hexrays_condition_chain_runtime.fetch_idb_value(address, size)
 
 
-def _segment_is_read_only(addr: int) -> bool:
-    return _hexrays_condition_chain_runtime.segment_is_read_only(addr)
-
-
-def _is_never_written_var(address: int) -> bool:
-    return _hexrays_condition_chain_runtime.is_never_written_var(address)
+def _is_never_written_var(address: int, size: int = 1) -> bool:
+    return _hexrays_condition_chain_runtime.is_never_written_var(address, size)
 
 
 def _fetch_stable_global_value(addr: int, size: int) -> int | None:
     if not addr or size not in (1, 2, 4, 8):
         return None
-    if not (_segment_is_read_only(addr) or _is_never_written_var(addr)):
+    if not _is_never_written_var(addr, size):
         return None
     value = _fetch_idb_value(addr, size)
     if value is None:
@@ -2111,7 +2107,6 @@ def _forward_eval_insn(
     state_var_lvar_idx: Optional[int] = None,
     diag_lines: Optional[List[str]] = None,
     state_var_gaddr: Optional[int] = None,
-    foldable_global_reads: Optional[Dict[int, Dict[int, int]]] = None,
 ) -> Optional[int]:
     """Evaluate one instruction, updating stk_map/reg_map in-place.
 
@@ -2120,10 +2115,8 @@ def _forward_eval_insn(
     ``Instruction`` values pass through unchanged; live instructions are
     captured here so the portable evaluator otherwise receives lifted snapshots.
     Returns the resolved constant if this instruction writes the state variable;
-    otherwise returns None and updates the maps.  ``state_var_gaddr`` /
-    ``foldable_global_reads`` enable a *global* dispatcher state variable with
-    reaching-defs-sound static-initializer folding of data-dependent global
-    reads.
+    otherwise returns None and updates the maps.  ``state_var_gaddr`` enables a
+    *global* dispatcher state variable.
     """
     source_snapshot = getattr(insn, "snapshot", None)
     if isinstance(source_snapshot, InsnSnapshot):
@@ -2140,7 +2133,6 @@ def _forward_eval_insn(
             state_var_lvar_idx=state_var_lvar_idx,
             diag_lines=diag_lines,
             state_var_gaddr=state_var_gaddr,
-            foldable_global_reads=foldable_global_reads,
         )
 
     try:
@@ -2161,7 +2153,6 @@ def _forward_eval_insn(
         state_var_lvar_idx=state_var_lvar_idx,
         diag_lines=diag_lines,
         state_var_gaddr=state_var_gaddr,
-        foldable_global_reads=foldable_global_reads,
     )
 
 
@@ -4003,7 +3994,6 @@ def build_condition_chain_walker_provider() -> ConditionChainWalkerProvider:
         walk_handler_chain=_walk_handler_chain,
         forward_eval_insn=_forward_eval_insn,
         resolve_via_condition_chain_walk=resolve_via_condition_chain_walk,
-        fetch_idb_value=_fetch_idb_value,
         operand_stack_offset=_operand_stack_offset,
         operand_number_value=_operand_number_value,
         is_move_opcode=_is_move_opcode,

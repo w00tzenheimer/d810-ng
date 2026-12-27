@@ -37,7 +37,6 @@ def _evidence(**changes: object) -> GlobalConstEvidence:
         ).GlobalItemKind.DATA,
         "has_direct_write": False,
         "reaching_write": False,
-        "initializer_stable_at_read": False,
         "value": 0x2606EC5,
         "value_is_pointer_like": True,
     }

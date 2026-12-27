@@ -447,11 +447,17 @@ APPROOV_CASES = [
         must_change=True,
     ),
     DeobfuscationCase(
+        # The entry handler reads its next state back from a global it has just
+        # OR-ed (``opcode = (int)(approov_qword |= 0xF6A20)``).  The function
+        # also sets bit 0x40 in that global before it returns, so the second
+        # call reads 0xF6A60 and loops forever.  Removing the loop would be
+        # wrong: the next state is unknown because code writes the global.
         function="approov_vm_dispatcher",
-        description="Approov VM dispatcher using switch statement",
-        project="default_unflattening_approov.json",  # Requires Approov-specific unflattener
-        deobfuscated_not_contains=["switch"],
-        must_change=True,
+        description="Next state read from a written global: the loop must stay",
+        project="default_unflattening_approov.json",
+        deobfuscated_contains=["0xF6A20", "0xF6A1E"],
+        deobfuscated_regexes=[r"\bwhile\b|\bfor\b|\bdo\b"],
+        must_change=False,
     ),
     DeobfuscationCase(
         function="approov_simple_loop",

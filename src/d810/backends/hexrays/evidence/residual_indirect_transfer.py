@@ -13,7 +13,7 @@ from d810.analyses.control_flow.residual_indirect_transfer import (
     validate_residual_transfer,
 )
 from d810.core.typing import Mapping, Sequence
-from d810.hexrays.utils.table_utils import read_global_value
+from d810.hexrays.utils.table_utils import read_constant_global
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,9 +158,9 @@ def _context_values(
 
 
 def _read_pointer_cell(ea: int) -> int | None:
-    """Read the concrete value selected by a microcode-proven global address."""
+    """Read the value at a microcode-proven global address, unless code writes it."""
     width = 8 if ida_ida.inf_is_64bit() else 4
-    value = read_global_value(int(ea), width)
+    value = read_constant_global(int(ea), width)
     return int(value) if value is not None else None
 
 

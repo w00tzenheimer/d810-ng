@@ -26,7 +26,7 @@ from d810.hexrays.utils.hexrays_helpers import (
     get_blk_index,
     get_mop_index,
 )
-from d810.hexrays.utils.ida_utils import fetch_idb_value, is_never_written_var
+from d810.hexrays.utils.ida_utils import fetch_constant_global
 
 if TYPE_CHECKING:
     from d810.core.typing import Union
@@ -869,21 +869,19 @@ class MopTracker(object):
                 still_unresolved.append(mop)
                 continue
 
-            is_readonly = (seg.perm & idaapi.SEGPERM_WRITE) == 0
-            if is_readonly or is_never_written_var(addr):
-                value = fetch_idb_value(addr, mop.size)
-                if value is not None:
-                    value &= AND_TABLE[mop.size]
-                    # Add directly to constant_mops since mop_v is not
-                    # supported by MicroCodeEnvironment.define().
-                    self.constant_mops.append((mop, value))
-                    logger.debug(
-                        "Resolved memory mop at 0x%X (size=%d) to 0x%X",
-                        addr,
-                        mop.size,
-                        value,
-                    )
-                    continue
+            value = fetch_constant_global(addr, mop.size)
+            if value is not None:
+                value &= AND_TABLE[mop.size]
+                # Add directly to constant_mops since mop_v is not
+                # supported by MicroCodeEnvironment.define().
+                self.constant_mops.append((mop, value))
+                logger.debug(
+                    "Resolved memory mop at 0x%X (size=%d) to 0x%X",
+                    addr,
+                    mop.size,
+                    value,
+                )
+                continue
             still_unresolved.append(mop)
 
         self._memory_unresolved_mops = still_unresolved

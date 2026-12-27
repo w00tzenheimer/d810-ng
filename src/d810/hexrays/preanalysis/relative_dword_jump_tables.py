@@ -22,6 +22,7 @@ import re
 from d810.core import ida_compat
 from d810.core.logging import getLogger
 from d810.core.typing import Iterable
+from d810.hexrays.utils.table_utils import read_table_entries
 
 logger = getLogger("d810.hexrays.preanalysis.relative_dword_jump_tables")
 
@@ -531,9 +532,11 @@ def _decode_named_relative_table(
     count = int(table_count)
     if count < 2 or count > 0x100:
         return None
+    entries = read_table_entries(int(table_ea), count, 4)
+    if len(entries) != count:
+        return None
     targets: list[int] = []
-    for index in range(count):
-        raw = int(ida_bytes.get_dword(int(table_ea) + index * 4))
+    for raw in entries:
         delta = raw - 0x100000000 if raw & 0x80000000 else raw
         target = int(table_ea) + delta
         owner = ida_compat.get_func(ida_funcs, target)

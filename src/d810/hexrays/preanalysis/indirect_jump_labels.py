@@ -55,6 +55,7 @@ from d810.core.logging import getLogger
 from d810.hexrays.preanalysis.indirect_jump_discovery import (
     discover_indirect_jump_table,
 )
+from d810.hexrays.utils.table_utils import read_table_entries
 
 logger = getLogger("d810.hexrays.preanalysis.indirect_jump_labels")
 
@@ -185,12 +186,9 @@ def _count_materialized_targets(
 
 
 def _read_table_targets(table_address: int, table_count: int) -> tuple[int, ...]:
-    import ida_bytes  # type: ignore[import-untyped]
-
-    return tuple(
-        int(ida_bytes.get_qword(int(table_address) + index * 8))
-        for index in range(int(table_count))
-    )
+    """Read every table target, or none when code writes the table."""
+    targets = read_table_entries(int(table_address), int(table_count))
+    return tuple(targets) if len(targets) == int(table_count) else ()
 
 
 def _discover_next_function_start(function_ea: int) -> int | None:

@@ -75,7 +75,6 @@ class TestConditionChainWalkerProvider:
             "walk_handler_chain",
             "forward_eval_insn",
             "resolve_via_condition_chain_walk",
-            "fetch_idb_value",
             "operand_stack_offset",
             "operand_number_value",
             "is_move_opcode",

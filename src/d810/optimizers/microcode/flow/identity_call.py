@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 from d810.core import getLogger
 from d810.hexrays.utils import arch_utils
+from d810.hexrays.utils.ida_utils import is_never_written_var
 from d810.hexrays.utils.table_utils import is_valid_database_ea, read_global_value
 from d810.optimizers.microcode.handler import ConfigParam
 from d810.optimizers.microcode.flow.handler import (
@@ -789,7 +790,7 @@ class IdentityCallResolver(FlowOptimizationRule):
             addr = (base + offs) & 0xFFFFFFFFFFFFFFFF
             val = read_global_value(addr, 8)
             if val is not None and val != 0:
-                return val
+                return val if is_never_written_var(addr, 8) else None
             values = global_writes.get(addr)
             if values and len(values) == 1:
                 return next(iter(values))
@@ -833,7 +834,7 @@ class IdentityCallResolver(FlowOptimizationRule):
         if t == ida_hexrays.mop_v:
             val = read_global_value(mop.g, 8)
             if val not in (None, 0, arch_utils.BADADDR):
-                return val
+                return val if is_never_written_var(mop.g, 8) else None
             values = global_writes.get(mop.g)
             if values and len(values) == 1:
                 return next(iter(values))

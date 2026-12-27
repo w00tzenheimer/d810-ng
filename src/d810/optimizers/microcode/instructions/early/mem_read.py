@@ -63,6 +63,8 @@ class SetGlobalVariablesToZero(EarlyRule):
             return False
         if not (self.ro_dword_min_ea <= mem_read_address <= self.ro_dword_max_ea):
             return False
+        if not is_never_written_var(mem_read_address, mop.size):
+            return False
 
         candidate.add_constant_leaf("val_res", 0, mop.size)
         return True
