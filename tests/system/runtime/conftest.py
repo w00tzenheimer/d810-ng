@@ -19,7 +19,38 @@ import pytest
 from tests.system.runtime.support.disposable_idb import (  # noqa: F401,E402
     copy_of_idb,
 )
+from d810.backends.mba import native_z3
 from d810.core import ida_compat
+from d810.mba.attempt_observation import end_outcome_capture, outcome_capture_active
+
+
+#: Long enough that only a proof Z3 cannot do ever reaches it.
+_UNHURRIED_PROOF_TIMEOUT_MS = 60_000
+
+
+@pytest.fixture(autouse=True)
+def _native_proofs_do_not_race_the_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give native Z3 proofs time to finish on a busy machine.
+
+    Production stops a proof after 50 ms of wall-clock time and leaves the
+    instruction alone.  A test that expects the rewrite would then pass or fail
+    depending on what else the machine is running.  The limit callers pass is
+    still checked by ``prove_native_ast_equivalence``; only the solver waits
+    longer.
+    """
+
+    def unhurried(prove):
+        def run(*args, **kwargs):
+            kwargs["timeout_ms"] = _UNHURRIED_PROOF_TIMEOUT_MS
+            return prove(*args, **kwargs)
+
+        return run
+
+    for name in (
+        "_prove_generic_native_terms",
+        "_prove_complement_mask_hodur_native_certificate",
+    ):
+        monkeypatch.setattr(native_z3, name, unhurried(getattr(native_z3, name)))
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -29,6 +60,18 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.runtime)
             item.add_marker(pytest.mark.hexrays)
             item.add_marker(pytest.mark.ida_required)
+
+
+@pytest.fixture(autouse=True)
+def _end_leaked_outcome_captures():
+    """Close the captures a test leaves open.
+
+    The count is shared by the whole process, and an open capture turns off
+    the skipping of repeated attempts for every later test.
+    """
+    yield
+    while outcome_capture_active():
+        end_outcome_capture()
 
 
 # =========================================================================

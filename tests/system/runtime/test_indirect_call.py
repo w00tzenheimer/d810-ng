@@ -23,6 +23,9 @@ import os
 import platform
 from types import SimpleNamespace
 
+import ida_xref
+import idautils
+import idc
 import pytest
 
 from d810.core import ida_compat
@@ -57,23 +60,6 @@ def _get_default_binary() -> str:
 
 INDIRECT_CALL_CASES = [
     DeobfuscationCase(
-        function="indirect_call_vtable_sub",
-        description=(
-            "Function with indirect call through a function pointer table "
-            "using sub-offset encoding.  IndirectCallResolver should trace "
-            "the index, extract the sub-offset, compute the target, and "
-            "convert m_icall to m_call."
-        ),
-        project="default_indirect_resolution.json",
-        must_change=True,
-        # IDA 9.4 renders this as a direct call before D810 sees the nested
-        # MMAT_CALLS m_icall. Require the real CFG patch instead of accepting a
-        # renderer-level visual no-op.
-        allow_unchanged_pseudocode_if_rules_fired=True,
-        check_stats=True,
-        required_rules=["IndirectCallResolver"],
-    ),
-    DeobfuscationCase(
         function="indirect_call_register_target",
         description=(
             "Function with m_call using a register target (computed from "
@@ -82,21 +68,6 @@ INDIRECT_CALL_CASES = [
         ),
         project="default_indirect_resolution.json",
         must_change=True,
-        check_stats=True,
-        required_rules=["IndirectCallResolver"],
-    ),
-    DeobfuscationCase(
-        function="indirect_call_hikari_mov_sub",
-        description=(
-            "Hikari-style indirect call pattern: mov+ldx+sub+icall.  "
-            "IndirectCallResolver should detect the full pattern chain "
-            "and resolve the target function."
-        ),
-        project="default_indirect_resolution.json",
-        must_change=True,
-        # See indirect_call_vtable_sub: the actual microcode mutation is the
-        # oracle when the renderer has already made the direct call visible.
-        allow_unchanged_pseudocode_if_rules_fired=True,
         check_stats=True,
         required_rules=["IndirectCallResolver"],
     ),
@@ -147,6 +118,18 @@ class TestIndirectCallResolver:
         return mba
 
     @staticmethod
+    def _writes_from(function_name: str) -> list[tuple[int, int]]:
+        """Return ``(instruction, global)`` for each global the function writes."""
+        start = idc.get_name_ea_simple(function_name)
+        assert start != idc.BADADDR, f"function {function_name!r} is missing"
+        return [
+            (head, reference.to)
+            for head in idautils.FuncItems(start)
+            for reference in idautils.XrefsFrom(head, ida_xref.XREF_DATA)
+            if reference.type == ida_xref.dr_W
+        ]
+
+    @staticmethod
     def _indirect_callees(mba, resolver):
         """Return the indirect callees currently materialized in *mba*."""
         candidates = []
@@ -167,23 +150,39 @@ class TestIndirectCallResolver:
         "function_name",
         ("indirect_call_vtable_sub", "indirect_call_hikari_mov_sub"),
     )
-    def test_calls_maturity_indirect_callee_rewrites_to_direct_call(
+    @pytest.mark.parametrize("written", [True, False], ids=["written", "unwritten"])
+    def test_calls_maturity_callee_from_encoded_table(
         self,
         function_name,
+        written,
         libobfuscated_setup,
     ):
-        """A computed MMAT_CALLS callee must produce one native patch."""
+        """A callee from a table resolves only when nothing writes the table.
+
+        ``<function>_reseed`` writes the entry that the call reads.  IDA folds
+        the load itself when the table has no writer, so the unwritten case
+        drops that reference after the microcode is generated.
+        """
         mba = self._calls_maturity_mba(function_name)
         resolver = IndirectCallResolver()
         before = self._indirect_callees(mba, resolver)
         assert len(before) == 1, "fixture must preserve one indirect MMAT_CALLS callee"
 
-        patches = sum(
-            resolver.optimize(mba.get_mblock(serial)) for serial in range(mba.qty)
-        )
+        writes = self._writes_from(f"{function_name}_reseed")
+        assert writes, "fixture must keep a writer of its table"
+        if not written:
+            for writer, target in writes:
+                ida_xref.del_dref(writer, target)
+        try:
+            patches = sum(
+                resolver.optimize(mba.get_mblock(serial)) for serial in range(mba.qty)
+            )
+        finally:
+            for writer, target in writes:
+                ida_xref.add_dref(writer, target, ida_xref.dr_W)
 
-        assert patches == 1
-        assert not self._indirect_callees(mba, resolver)
+        assert patches == (0 if written else 1)
+        assert len(self._indirect_callees(mba, resolver)) == (1 if written else 0)
 
     @pytest.mark.ida_required
     def test_config_v2_activates_indirect_call_resolver(

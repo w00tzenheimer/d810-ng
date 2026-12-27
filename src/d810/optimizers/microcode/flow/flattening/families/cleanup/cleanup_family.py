@@ -12,6 +12,9 @@ from d810.optimizers.microcode.flow.flattening.cleanup_backend import (
     SimpleFlatteningCleanupBackend,
     SimpleFlatteningCleanupDetection,
 )
+from d810.optimizers.microcode.flow.flattening.cleanup_live_evidence import (
+    collect_live_router_state_copies,
+)
 from d810.transforms.cleanup_evidence import (
     CLEANUP_CONDITIONAL_REDIRECT_PROOF_METADATA_KEY,
     CLEANUP_DUPLICATE_REPLAY_METADATA_KEY,
@@ -64,6 +67,10 @@ from d810.passes.guarded_state_machine import (
 )
 from d810.passes.local_select_loop import (
     LocalSelectLoopStrategy,
+)
+from d810.passes.router_state_copy import (
+    ROUTER_STATE_COPY_EVIDENCE_METADATA_KEY,
+    RouterStateCopyStrategy,
 )
 from d810.passes.side_effect_select_loop import (
     SideEffectSelectLoopStrategy,
@@ -223,8 +230,15 @@ class SimpleFlatteningCleanupFamily(CFFStrategyFamily):
             FixPredecessorBranchArmStrategy(),
             TailGotoMergeStrategy(),
         ]
+        self._moves_router_state_copies = False
         if self._dead_store_elimination_enabled:
             self._strategies.append(DeadStoreEliminationStrategy())
+
+    def enable_router_state_copies(self) -> None:
+        """Also move state copies out of dispatcher routers."""
+        if not self._moves_router_state_copies:
+            self._moves_router_state_copies = True
+            self._strategies.append(RouterStateCopyStrategy())
 
     def set_dead_store_elimination_enabled(self, enabled: bool) -> None:
         """Rebuild the opt-in strategy list after project configuration changes."""
@@ -288,6 +302,7 @@ class SimpleFlatteningCleanupFamily(CFFStrategyFamily):
     ) -> AnalysisSnapshot:
         flow_graph = self._cfg_translator.lift(mba)
         flow_graph = self._attach_dead_store_evidence(mba, flow_graph)
+        flow_graph = self._attach_router_state_copy_evidence(mba, flow_graph)
         flow_graph, selected_side_effect_select_loop_fixes = (
             self._attach_cleanup_metadata(flow_graph, detection)
         )
@@ -328,6 +343,36 @@ class SimpleFlatteningCleanupFamily(CFFStrategyFamily):
             return flow_graph
         metadata = dict(flow_graph.metadata)
         metadata[DEAD_STORE_EVIDENCE_METADATA_KEY] = evidence
+        return FlowGraph(
+            blocks=flow_graph.blocks,
+            entry_serial=flow_graph.entry_serial,
+            func_ea=flow_graph.func_ea,
+            metadata=metadata,
+        )
+
+    def _attach_router_state_copy_evidence(
+        self,
+        mba: object,
+        flow_graph: FlowGraph,
+    ) -> FlowGraph:
+        if not self._moves_router_state_copies:
+            return flow_graph
+        # Dispatcher recovery runs here, and this is what it needs cleaned up.
+        try:
+            maturity = ida_maturity_to_ir(int(getattr(mba, "maturity", -1)))
+        except (TypeError, ValueError):
+            return flow_graph
+        if maturity is not IRMaturity.GLOBAL_ANALYZED:
+            return flow_graph
+        evidence = collect_live_router_state_copies(mba, flow_graph)
+        if not evidence:
+            return flow_graph
+        self._logger.info(
+            "Router state copies in front of blocks %s",
+            [row.copy.head_serial for row in evidence],
+        )
+        metadata = dict(flow_graph.metadata)
+        metadata[ROUTER_STATE_COPY_EVIDENCE_METADATA_KEY] = evidence
         return FlowGraph(
             blocks=flow_graph.blocks,
             entry_serial=flow_graph.entry_serial,
@@ -590,6 +635,7 @@ class SimpleFlatteningCleanupFamily(CFFStrategyFamily):
                 or selected_side_effect_select_loop_fixes
                 or selected_selector_shell_facts
                 or dead_store_evidence.candidates
+                or metadata.get(ROUTER_STATE_COPY_EVIDENCE_METADATA_KEY)
             ),
             collection_errors=detection.collection_errors,
             collected_bad_while_loop_edits=(

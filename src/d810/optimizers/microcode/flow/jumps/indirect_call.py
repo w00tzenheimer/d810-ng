@@ -22,9 +22,9 @@ Detection flow
    index/offset.
 4. Compute target: ``target = table[index * entry_size] - offset``,
    validated against code flags.
-5. Replace indirect call: update ``mcallinfo_t`` or create a new one,
-   convert ``m_icall`` to ``m_call`` with ``mop_v`` target.  Fall back
-   to annotation if target validation fails.
+5. Replace indirect call: update an existing ``mcallinfo_t``, or leave an
+   unanalysed call without one, and convert ``m_icall`` to ``m_call`` with
+   ``mop_v`` target.  Fall back to annotation if target validation fails.
 
 Key differences from Phase 5 (indirect branches)
 -------------------------------------------------
@@ -54,6 +54,9 @@ from idaapi import BADADDR
 if TYPE_CHECKING:
     from ida_hexrays import mblock_t, minsn_t
 
+from d810.backends.hexrays.evidence.global_constness import (
+    capture_hexrays_global_const_evidence,
+)
 from d810.core import getLogger
 from d810.hexrays.utils.table_utils import (
     find_table_reference,
@@ -83,6 +86,24 @@ MIN_SUB_OFFSET: int = 0x10000
 
 MAX_SUB_OFFSET: int = 0x1000000
 """Maximum value for the Hikari sub-offset pattern."""
+
+
+def _read_stable_pointer(ea: int, size: int) -> Optional[int]:
+    """Read a call-table entry unless code writes it.
+
+    A global that anything writes is not a constant.  The database holds only
+    its initial value, so the target of the call is unknown.
+    """
+    value = read_global_value(ea, size)
+    if value is None:
+        return None
+    if capture_hexrays_global_const_evidence(ea, size).has_direct_write:
+        logger.debug(
+            "IndirectCallResolver: code writes entry %#x; target unknown",
+            ea,
+        )
+        return None
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -471,7 +492,7 @@ class IndirectCallResolver(FlowOptimizationRule):
         if t == ida_hexrays.mop_r:
             return reg_values.get(mop.r)
         if t == ida_hexrays.mop_v:
-            return read_global_value(mop.g, 8)
+            return _read_stable_pointer(mop.g, 8)
         if t == ida_hexrays.mop_a and mop.a is not None:
             if mop.a.t == ida_hexrays.mop_v:
                 # ``mop_a(mop_v)`` is the address of the global, not a load
@@ -520,7 +541,7 @@ class IndirectCallResolver(FlowOptimizationRule):
                 entry_addr = offs
             else:
                 return None
-            return read_global_value(entry_addr, 8)
+            return _read_stable_pointer(entry_addr, 8)
         return None
 
     # ------------------------------------------------------------------
@@ -791,7 +812,7 @@ class IndirectCallResolver(FlowOptimizationRule):
             return None
 
         entry_addr = table_ea + index * entry_size
-        entry_val = read_global_value(entry_addr, entry_size)
+        entry_val = _read_stable_pointer(entry_addr, entry_size)
         if entry_val is None:
             logger.debug(
                 "IndirectCallResolver: failed to read table entry at %#x",
@@ -842,8 +863,8 @@ class IndirectCallResolver(FlowOptimizationRule):
         - **Has mcallinfo** (``d.t == mop_f``): Update ``mcallinfo_t.callee``,
           set function type, convert ``m_icall`` to ``m_call`` with ``mop_v``
           target.
-        - **Unknown call** (``d.empty()``): Create ``mcallinfo_t``, set
-          calling convention and type info, convert to ``m_call``.
+        - **Unknown call** (``d.empty()``): Convert to ``m_call`` and leave
+          the call info empty for Hex-Rays call analysis.
 
         Returns True on success.
         """
@@ -884,24 +905,11 @@ class IndirectCallResolver(FlowOptimizationRule):
                     "(preserved mcallinfo)",
                 )
             else:
-                # Unknown call -- create mcallinfo and convert
-                # TODO(phase6): frameless continuation fallback
-                mci = ida_hexrays.mcallinfo_t()
-                mci.callee = target_ea
-                mci.cc = ida_typeinf.CM_CC_FASTCALL
-
-                func_type = ida_typeinf.tinfo_t()
-                get_tinfo = getattr(ida_typeinf, "get_tinfo", None)
-                if callable(get_tinfo) and get_tinfo(func_type, target_ea):
-                    mci.set_type(func_type)
-                else:
-                    mci.return_type.create_simple_type(ida_typeinf.BT_VOID)
-
-                insn.d.erase()
-                insn.d.t = ida_hexrays.mop_f
-                insn.d.f = mci
-                insn.d.size = 0
-
+                # Hex-Rays has not analysed this call yet.  Only its target is
+                # known here; its result, arguments and clobbers are not.  Leave
+                # the call info empty so that call analysis fills it in, as it
+                # does for any direct call.  A made-up signature would hide the
+                # result from its users.
                 insn.l.erase()
                 insn.l.t = ida_hexrays.mop_v
                 insn.l.g = target_ea

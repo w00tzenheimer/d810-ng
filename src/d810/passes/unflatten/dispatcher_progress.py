@@ -74,12 +74,30 @@ class DispatcherProgressLedger:
     _cross_graph_clean_noop_exhausted: set[_MaturityKey] = field(
         default_factory=set
     )
+    _cleanup_turns: set[_GraphKey] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         if self.stall_threshold < 1:
             raise ValueError("stall_threshold must be positive")
         if self.clean_noop_graph_threshold < 1:
             raise ValueError("clean_noop_graph_threshold must be positive")
+
+    def take_cleanup_turn(
+        self,
+        func_ea: int,
+        maturity: IRMaturity,
+        graph_fingerprint: str,
+    ) -> bool:
+        """Return whether recovery may still wait for a cleanup of this graph.
+
+        True once for each graph.  A graph that comes back unchanged was not
+        cleaned up, and waiting again would not help.
+        """
+        key = (int(func_ea), maturity, str(graph_fingerprint))
+        if key in self._cleanup_turns:
+            return False
+        self._cleanup_turns.add(key)
+        return True
 
     def record_no_progress(
         self,
@@ -336,6 +354,9 @@ class DispatcherProgressLedger:
         self._exhausted_graphs = {
             key for key in self._exhausted_graphs if key[0] != int(func_ea)
         }
+        self._cleanup_turns = {
+            key for key in self._cleanup_turns if key[0] != int(func_ea)
+        }
         self._cross_graph_clean_noop_exhausted = {
             key
             for key in self._cross_graph_clean_noop_exhausted
@@ -348,6 +369,7 @@ class DispatcherProgressLedger:
         self._rejected_plan_deferrals.clear()
         self._clean_noop_graphs.clear()
         self._exhausted_graphs.clear()
+        self._cleanup_turns.clear()
         self._cross_graph_clean_noop_exhausted.clear()
 
 
