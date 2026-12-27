@@ -125,9 +125,12 @@ def _graph(
     )
 
 
-def _access(reads=(), writes=(), state_changes=()) -> RouterAccess:
+def _access(
+    reads=(), writes=(), partial_writes=(), state_changes=()
+) -> RouterAccess:
     return RouterAccess(
         may_read=frozenset(reads),
+        may_write=frozenset(writes) | frozenset(partial_writes) | {HEAD},
         must_write=frozenset(writes) | {HEAD},
         state_may_change=frozenset(state_changes) | {INIT, WORK, STEP, FINISH},
     )
@@ -333,6 +336,9 @@ def test_a_dead_copy_is_removed():
     ("access", "edges"),
     [
         pytest.param(_access(reads={LEAVE}), {}, id="leaf-reads-the-register"),
+        pytest.param(
+            _access(partial_writes={LEAVE}), {}, id="leaf-writes-part-of-the-register"
+        ),
         pytest.param(_access(state_changes={LEAVE}), {}, id="leaf-changes-the-state"),
         pytest.param(
             _access(), {INIT: (HEAD, LEAVE)}, id="leaf-also-reached-around-the-router"

@@ -18,6 +18,9 @@ function returns 64 bits.
 
 ``walk_open`` is the same function with its leaf at the very end.  IDA drops
 that block, so the comparisons lead straight to the function end.
+
+``walk_marked`` sets the low byte of the register in that leaf.  The function
+then returns the state with a changed low byte.
 """
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ FUNCTIONS = {
     "next_item": TEXT_RVA + 0x400,
     "check_item": TEXT_RVA + 0x440,
     "drop_item": TEXT_RVA + 0x480,
+    "walk_marked": TEXT_RVA + 0x600,
     "entry": TEXT_RVA + 0x4C0,  # IDA gives the entry point a DllMain signature
 }
 
@@ -120,8 +124,13 @@ def _walk(name: str) -> bytes:
     code.compare(PIVOT, JLE, "low")
     code.compare(CHECK, JE, "check")
     code.compare(NEXT, JE, "next")
-    code.compare(REJECT, JE, "drop")
-    code.branch(JMP, "leave")
+    if name == "walk_marked":
+        # Both comparisons reach the leaf directly, without a jump in between.
+        code.compare(REJECT, JNE, "leave")
+        code.branch(JMP, "drop")
+    else:
+        code.compare(REJECT, JE, "drop")
+        code.branch(JMP, "leave")
 
     code.label("low")
     code.compare(FIRST, JNE, "leave")
@@ -153,9 +162,11 @@ def _walk(name: str) -> bytes:
 
     def leave() -> None:
         code.label("leave")
+        if name == "walk_marked":
+            code.emit(b"\xb0\x01")  # mov al, 1
         code.emit(LEAVE)
 
-    if name == "walk":
+    if name != "walk_open":
         leave()
     code.label("drop")
     code.emit(LOAD_ITEM)
@@ -177,6 +188,7 @@ def _build_pe(destination: pathlib.Path) -> None:
         code={
             FUNCTIONS["walk"]: _walk("walk"),
             FUNCTIONS["walk_open"]: _walk("walk_open"),
+            FUNCTIONS["walk_marked"]: _walk("walk_marked"),
             FUNCTIONS["next_item"]: helper("next_item", 0x00),
             FUNCTIONS["check_item"]: helper("check_item", 0x40),
             FUNCTIONS["drop_item"]: helper("drop_item", 0x80),
@@ -272,3 +284,18 @@ class TestDispatcherStateReturned:
             assert re.search(r"result = v\d+;", text), text
         else:
             assert _returned_constants(text) == {EMPTY, DONE}, text
+
+    def test_a_byte_that_the_leaf_writes_is_not_overwritten(
+        self, walk_database, d810_state, pseudocode_to_string
+    ):
+        """The copy cannot move behind a leaf that changes the register."""
+        ea = IMAGE_BASE + FUNCTIONS["walk_marked"]
+        assert ida_typeinf.apply_cdecl(
+            None, ea, "int __fastcall walk_marked(__int64 list);"
+        )
+        _, text = self._texts("walk_marked", "int", d810_state, pseudocode_to_string)
+        if _compared_states(text):
+            assert re.search(r"LOBYTE\(result\) = 1;", text), text
+        else:
+            marked = {(state & ~0xFF) | 1 for state in (EMPTY, DONE)}
+            assert _returned_constants(text) == marked, text

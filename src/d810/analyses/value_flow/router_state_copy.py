@@ -62,11 +62,13 @@ class RouterAccess:
     """What each block does with the copied register and with the state.
 
     ``may_read`` holds the blocks that may read the value the register has on
-    entry, and ``must_write`` those that always overwrite it.
+    entry, ``may_write`` those that may change any part of it, and
+    ``must_write`` those that always overwrite all of it.
     ``state_may_change`` holds the blocks that may write the state cell.
     """
 
     may_read: frozenset[int]
+    may_write: frozenset[int]
     must_write: frozenset[int]
     state_may_change: frozenset[int]
 
@@ -234,12 +236,14 @@ def copy_can_move_behind(
 ) -> bool:
     """Return whether the copy gives the same value on the edge after ``leaf``.
 
-    Only the router may lead to the leaf, and the leaf must neither use the
-    register nor change the state.
+    Only the router may lead to the leaf, and the leaf must neither use nor
+    change the register, nor change the state.  A leaf that writes one byte of
+    the register would lose that byte to the later copy.
     """
     return (
         copy.router.issuperset(graph.predecessors(leaf))
         and len(graph.successors(leaf)) == 1
         and leaf not in access.may_read
+        and leaf not in access.may_write
         and leaf not in access.state_may_change
     )

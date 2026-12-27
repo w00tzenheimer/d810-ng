@@ -1298,6 +1298,7 @@ def _router_access(
     state = ida_hexrays.mlist_t()
     head.append_use_list(state, insn.l, ida_hexrays.MUST_ACCESS)
     may_read: set[int] = set()
+    may_write: set[int] = set()
     must_write: set[int] = set()
     state_may_change: set[int] = set()
     for serial in range(mba.qty):
@@ -1305,12 +1306,17 @@ def _router_access(
         block.make_lists_ready()
         if block.maybuse.has_common(register):
             may_read.add(serial)
+        if block.maybdef.has_common(register):
+            may_write.add(serial)
         if block.mustbdef.includes(register):
             must_write.add(serial)
         if block.maybdef.has_common(state):
             state_may_change.add(serial)
     return RouterAccess(
-        frozenset(may_read), frozenset(must_write), frozenset(state_may_change)
+        may_read=frozenset(may_read),
+        may_write=frozenset(may_write),
+        must_write=frozenset(must_write),
+        state_may_change=frozenset(state_may_change),
     )
 
 
