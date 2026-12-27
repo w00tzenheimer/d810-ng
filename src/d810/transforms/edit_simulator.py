@@ -621,6 +621,32 @@ def _project_convert_to_goto_instructions(
     return (*instructions[:-1], projected_tail)
 
 
+def _renumber_tail_target(
+    instructions: tuple[InsnSnapshot, ...], old_serial: int, new_serial: int,
+) -> tuple[InsnSnapshot, ...]:
+    """Point the block's final jump at the new serial of a moved block."""
+
+    def moved(operand: MopSnapshot | None) -> MopSnapshot | None:
+        if operand is None:
+            return None
+        return replace(
+            operand,
+            block_ref=(
+                new_serial if operand.block_ref == old_serial else operand.block_ref
+            ),
+            switch_cases=tuple(
+                (values, new_serial if target == old_serial else target)
+                for values, target in operand.switch_cases
+            ),
+        )
+
+    tail = instructions[-1]
+    return (
+        *instructions[:-1],
+        replace(tail, l=moved(tail.l), r=moved(tail.r), d=moved(tail.d)),
+    )
+
+
 def _project_existing_blocks(
     pre_cfg: FlowGraph,
     patch_plan: PatchPlan,
@@ -662,12 +688,25 @@ def _project_existing_blocks(
                     target_serial = succs[1] if len(succs) == 2 else None
                 else:
                     target_serial = source_coordinates.get(step.new_target, step.new_target)
+                    if target_serial == stop_before:
+                        target_serial = stop_after
                 if type(target_serial) is int and not isinstance(target_serial, bool):
                     instructions = (*instructions[:-1], replace(
                         instructions[-1],
                         d=replace(instructions[-1].d, block_ref=target_serial),
                     ))
                 break
+        if (
+            stop_before is not None
+            and stop_after != stop_before
+            and stop_before in block.succs
+            and instructions
+            and instructions[-1] is block.insn_snapshots[-1]
+        ):
+            # New blocks are inserted before the stop block and shift its serial.
+            instructions = _renumber_tail_target(
+                instructions, stop_before, stop_after
+            )
         tail_kind = _tail_opcode_for_existing_block(block, patch_plan, succs)
         block_kind = _block_kind_for_projected_shape(
             template_block=block,

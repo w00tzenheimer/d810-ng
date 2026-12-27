@@ -27,6 +27,7 @@ from d810.hexrays.mutation.mba_mutation_events import (
     MbaMutationPlanned,
     StructuralMutationKind,
 )
+from d810.hexrays.mutation import patch_transaction
 from d810.hexrays.mutation.patch_transaction import (
     HexRaysPatchTransactionParticipant,
     PatchTransactionPoisoned,
@@ -48,6 +49,7 @@ from d810.ir.block_identity import (
     NativeEaInterval,
     StableBlockIdentity,
 )
+from d810.analyses.control_flow.rewrite_lockstep import LockstepResult
 from d810.ir.flowgraph import (
     BlockKind,
     BlockSnapshot,
@@ -120,6 +122,20 @@ from tests.native_preanalysis import make_native_key
 
 MUTATION_GATEWAY = object()
 NATIVE_KEY = make_native_key()
+
+
+@pytest.fixture(autouse=True)
+def _accept_rewrite_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip the comparison with the live function.
+
+    These tests use hand-made graphs without a live function behind them.
+    ``test_rewrite_equivalence.py`` tests the comparison on real functions.
+    """
+
+    monkeypatch.setattr(
+        patch_transaction, "compare_planned_rewrite",
+        lambda _mba, _original, _planned: LockstepResult(True),
+    )
 
 
 def _ref(serial: int) -> LogicalBlockRef:

@@ -43,6 +43,7 @@ from d810.transforms.patch_binding import (
     observed_patch_binding,
     validate_bound_patch_plan,
 )
+from d810.hexrays.mutation.rewrite_equivalence import compare_planned_rewrite
 from d810.hexrays.mutation.semantic_ownership import (
     find_patch_plan_semantic_ownership_overlap,
     format_patch_plan_semantic_ownership_overlap,
@@ -853,6 +854,13 @@ class HexRaysPatchTransactionParticipant:
                 f"{effectful_detail}"
                 f"entry={entry_reachability.reason}",
             )
+        if self.plan.unflatten_proposal is not None:
+            comparison = compare_planned_rewrite(self.mba, snapshot, projection.graph)
+            if not comparison.accepted:
+                # The accepted verdict is left out: it is not why this plan fails.
+                raise PatchTransactionPreflightRejected(
+                    f"planned rewrite may change behavior: {comparison.reason}"
+                )
         contract = self.contract
         if contract is None:
             CfgContract().verify_projection(projection, scope="full")
