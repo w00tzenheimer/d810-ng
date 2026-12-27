@@ -892,7 +892,6 @@ class EmulationDispatcherResolver:
         self,
         blk_serial: int,
         stkoff: int,
-        foldable_global_reads: dict[int, dict[int, int]] | None = None,
     ) -> int | None:
         """Fold a block's LAST write to ``stkoff`` to a concrete constant, or ``None``.
 
@@ -905,32 +904,20 @@ class EmulationDispatcherResolver:
         masked to the write width, or ``None`` when the emulator cannot prove a constant (e.g.
         the write genuinely depends on the incoming state).
 
-        GLOBAL-CARRIED next-state (ticket llr-k8oa): when ``foldable_global_reads`` is
-        supplied, the next state may be carried THROUGH a writable global within the same
-        block -- Approov's ``approov_vm_dispatcher`` state ``0xF6A1F`` does
-        ``approov_qword |= 0xF6A20`` then ``state = (int)approov_qword``.  The
-        single-instruction emulator above abstains on that ``mov global -> state``: it reads
-        ``approov_qword`` (a writable ``.data`` global) with a fresh env, so the read is
-        "not defined".  Stepping the WHOLE block via the proven legacy forward-fold
-        (``get_condition_chain_walkers().forward_eval_insn``) folds it: the global read resolves to its
-        reaching-defs-stable ``.data`` initializer (``foldable_global_reads``), the in-block
-        ``|=`` write is tracked under the gaddr key, and the subsequent ``state = global``
-        read folds to the committed value.  This is exactly the in-block global dataflow the
-        legacy ``minimal_state_recovery`` path uses, so a global-carried machine the static
-        §1a recovers post-hoc now also recovers under the concolic engine.  ``None`` (sound
-        abstain) whenever no constant is proven, identical to the direct path.
+        The next state may also be carried THROUGH a global that the same block has just
+        assigned (``g = #const; state = g``).  Stepping the WHOLE block via the legacy
+        forward-fold tracks the in-block write under the gaddr key, so the read-back folds.
+        A read of a global that code writes is never assumed to hold its initial value: the
+        global keeps its value between calls, so the fold abstains (``None``).
         """
         blk = self.mba.get_mblock(int(blk_serial))
         if blk is None:
             return None
         if _has_unproved_store(blk):
             return None
-        if foldable_global_reads is not None:
-            folded = self._fold_state_write_whole_block(
-                blk, int(stkoff), foldable_global_reads
-            )
-            if folded is not None:
-                return folded
+        folded = self._fold_state_write_whole_block(blk, int(stkoff))
+        if folded is not None:
+            return folded
         result: int | None = None
         insn = blk.head
         while insn is not None:
@@ -964,16 +951,14 @@ class EmulationDispatcherResolver:
         self,
         blk: ida_hexrays.mblock_t,
         stkoff: int,
-        foldable_global_reads: dict[int, dict[int, int]],
     ) -> int | None:
         """Forward-fold the WHOLE block, returning the constant written to ``stkoff``.
 
         Reuses the proven legacy stepper (``get_condition_chain_walkers().forward_eval_insn``), which
         carries exact stack / register / global constants instruction-by-instruction in a
         per-block map.  A write to a writable global is recorded under its gaddr key, so a
-        later read of that global in the SAME block (``state = (int)approov_qword`` after
-        ``approov_qword |= 0xF6A20``) resolves to the committed value; a read of a global
-        proven store-free folds to its ``.data`` initializer via ``foldable_global_reads``.
+        later read of that global in the SAME block resolves to the committed value; a read
+        of a global that code writes and this block has not assigned does not resolve.
         Returns the LAST constant the stepper resolves for the ``stkoff`` state-slot write,
         or ``None`` when no constant is proven (sound abstain).  Any stepper failure or a
         missing walker provider also abstains -- never a wrong fold.
@@ -994,7 +979,6 @@ class EmulationDispatcherResolver:
                     reg_map,
                     int(stkoff),
                     mba=self.mba,
-                    foldable_global_reads=foldable_global_reads,
                 )
             except Exception:  # noqa: BLE001 — stepper failure -> abstain on this fold
                 return None

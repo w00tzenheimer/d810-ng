@@ -73,9 +73,7 @@ def resolve_varnode_from_maps(
     stk_map: Dict[int, int],
     reg_map: Dict[int, int],
     *,
-    foldable_global_reads: Optional[Dict[int, Dict[int, int]]] = None,
     fetch_stable_global_value: Callable[[int, int], Optional[int]] | None = None,
-    read_ea: Optional[int] = None,
     diag_lines: Optional[List[str]] = None,
 ) -> Optional[int]:
     """Resolve a canonical ``Varnode`` to a concrete value.
@@ -102,12 +100,6 @@ def resolve_varnode_from_maps(
     elif space is Space.GLOBAL:
         if key in stk_map:
             result = stk_map[key]
-        elif foldable_global_reads is not None and read_ea is not None:
-            init = foldable_global_reads.get(int(read_ea), {}).get(key)
-            if init is not None:
-                result = int(init)
-            elif fetch_stable_global_value is not None:
-                result = fetch_stable_global_value(key, int(varnode.size or 0))
         elif fetch_stable_global_value is not None:
             result = fetch_stable_global_value(key, int(varnode.size or 0))
 
@@ -271,18 +263,9 @@ def forward_eval_instruction(
     *,
     diag_lines: Optional[List[str]] = None,
     state_var_gaddr: Optional[int] = None,
-    foldable_global_reads: Optional[Dict[int, Dict[int, int]]] = None,
     fetch_stable_global_value: Callable[[int, int], Optional[int]] | None = None,
 ) -> Optional[int]:
     """Evaluate one canonical instruction and update forward maps in-place."""
-    read_ea: Optional[int] = None
-    try:
-        ea_val = instruction.attrs.get("ea")
-        if ea_val is not None:
-            read_ea = int(ea_val)
-    except (TypeError, ValueError):
-        read_ea = None
-
     operation = instruction.operation
     if not isinstance(operation, ValueOpKind):
         return None
@@ -292,9 +275,7 @@ def forward_eval_instruction(
             varnode,
             stk_map,
             reg_map,
-            foldable_global_reads=foldable_global_reads,
             fetch_stable_global_value=fetch_stable_global_value,
-            read_ea=read_ea,
             diag_lines=diag_lines,
         )
 
@@ -387,27 +368,21 @@ def resolve_mop_from_maps(
     state_var_lvar_idx: Optional[int] = None,
     diag_lines: Optional[List[str]] = None,
     state_var_gaddr: Optional[int] = None,
-    foldable_global_reads: Optional[Dict[int, Dict[int, int]]] = None,
-    read_ea: Optional[int] = None,
 ) -> Optional[int]:
     """Resolve a lifted operand snapshot through accumulated forward-eval maps.
 
     ``state_var_gaddr`` names a *global* dispatcher state variable: a read of
     that global resolves through ``stk_map`` (keyed by gaddr) like a stack slot,
-    so the handler's own next-state write folds.  ``foldable_global_reads`` maps
-    ``read_ea -> {gaddr: initializer}`` (reaching-defs-sound, see
-    :mod:`d810.analyses.value_flow.global_init_fold`): a global read at
-    ``read_ea`` whose gaddr is listed folds to its static ``.data`` initializer
-    -- the only value that can be live there because no store reaches it.
+    so the handler's own next-state write folds.  Any other global read folds only
+    through ``seams.fetch_stable_global_value``, which refuses a global that code
+    writes.
     """
     fetch = seams.fetch_stable_global_value if seams is not None else None
     return resolve_varnode_from_maps(
         varnode_from_mop_snapshot(mop),  # type: ignore[arg-type]
         stk_map,
         reg_map,
-        foldable_global_reads=foldable_global_reads,
         fetch_stable_global_value=fetch,
-        read_ea=read_ea,
         diag_lines=diag_lines,
     )
 
@@ -420,7 +395,6 @@ def _forward_eval_instruction_sequence(
     *,
     diag_lines: Optional[List[str]] = None,
     state_var_gaddr: Optional[int] = None,
-    foldable_global_reads: Optional[Dict[int, Dict[int, int]]] = None,
     fetch_stable_global_value: Callable[[int, int], Optional[int]] | None = None,
 ) -> Optional[int]:
     result: Optional[int] = None
@@ -433,7 +407,6 @@ def _forward_eval_instruction_sequence(
             state_var_stkoff,
             diag_lines=diag_lines,
             state_var_gaddr=state_var_gaddr,
-            foldable_global_reads=foldable_global_reads,
             fetch_stable_global_value=fetch_stable_global_value,
         )
         if value is not None:
@@ -456,17 +429,15 @@ def forward_eval_insn(
     state_var_lvar_idx: Optional[int] = None,
     diag_lines: Optional[List[str]] = None,
     state_var_gaddr: Optional[int] = None,
-    foldable_global_reads: Optional[Dict[int, Dict[int, int]]] = None,
 ) -> Optional[int]:
     """Evaluate one instruction, updating stk_map/reg_map in-place.
 
     Returns the resolved constant if this instruction writes the state
     variable; otherwise returns None and updates the maps.
 
-    ``state_var_gaddr`` / ``foldable_global_reads`` enable a *global* dispatcher
-    state variable (see :func:`resolve_mop_from_maps`): a write to that global is
-    treated as the state-var write, and a reaching-defs-stable global read folds
-    to its static initializer.
+    ``state_var_gaddr`` enables a *global* dispatcher state variable (see
+    :func:`resolve_mop_from_maps`): a write to that global is treated as the
+    state-var write.
     """
     if insn is None:
         return None
@@ -481,7 +452,6 @@ def forward_eval_insn(
             state_var_stkoff,
             diag_lines=diag_lines,
             state_var_gaddr=state_var_gaddr,
-            foldable_global_reads=foldable_global_reads,
             fetch_stable_global_value=fetch,
         )
 
@@ -493,7 +463,6 @@ def forward_eval_insn(
             state_var_stkoff,
             diag_lines=diag_lines,
             state_var_gaddr=state_var_gaddr,
-            foldable_global_reads=foldable_global_reads,
             fetch_stable_global_value=fetch,
         )
 

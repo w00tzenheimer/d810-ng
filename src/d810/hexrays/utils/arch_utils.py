@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from ida_ua import insn_t
 
 from d810.core import getLogger
+from d810.hexrays.utils.ida_utils import is_never_written_var
 
 logger = getLogger(__name__)
 
@@ -343,7 +344,8 @@ def _is_nop_insn(insn: insn_t) -> bool:
 def resolve_global_pointer(ptr_addr: int) -> int | None:
     """Resolve a global pointer to get the actual target address.
 
-    Reads pointer from IDB and validates it points to code.
+    Reads pointer from IDB and validates it points to code.  A pointer that
+    code writes has no known target.
 
     Args:
         ptr_addr: Address of global pointer
@@ -373,6 +375,8 @@ def resolve_global_pointer(ptr_addr: int) -> int | None:
         target = ida_bytes.get_dword(ptr_addr)
 
     if target == BADADDR or target == 0:
+        return None
+    if not is_never_written_var(ptr_addr, ptr_size):
         return None
 
     # Validate target is in a code segment

@@ -734,7 +734,6 @@ def _forward_eval_projected_snapshot(
     projection_cache: _SnapshotProjectionCache,
     mba: object | None = None,
     state_var_gaddr: int | None = None,
-    foldable_global_reads: object | None = None,
 ) -> int | None:
     """Evaluate a cached canonical program against the caller's own maps."""
 
@@ -752,7 +751,6 @@ def _forward_eval_projected_snapshot(
             mba=mba,
             state_var_lvar_idx=None,
             state_var_gaddr=state_var_gaddr,
-            foldable_global_reads=foldable_global_reads,
         )
         if resolved is not None:
             resolved_state = int(resolved)
@@ -819,17 +817,13 @@ def _transfer_snapshot_constant_block(
     state_var_stkoff: int,
     *,
     state_var_gaddr: int | None = None,
-    foldable_global_reads: object | None = None,
     _projection_cache: _SnapshotProjectionCache | None = None,
 ) -> tuple[dict[int, int], dict[int, int]]:
     """Propagate exact stack/register constants through one snapshot block.
 
-    ``state_var_gaddr`` / ``foldable_global_reads`` (see
-    :mod:`d810.analyses.value_flow.global_init_fold`) enable a *global*
-    dispatcher state variable: a write to that global is tracked as a state-var
-    write (keyed by gaddr in ``stk_map``) and a reaching-defs-stable global read
-    folds to its static ``.data`` initializer.  Both default off -> identical
-    behaviour for the stack-resident state-var path.
+    ``state_var_gaddr`` names a *global* dispatcher state variable: a write to
+    that global is tracked as a state-var write (keyed by gaddr in ``stk_map``).
+    It defaults off, which leaves the stack-resident state-var path unchanged.
     """
 
     stk_map = dict(in_stk_map)
@@ -859,7 +853,6 @@ def _transfer_snapshot_constant_block(
             projection_cache=projection_cache,
             mba=None,
             state_var_gaddr=state_var_gaddr,
-            foldable_global_reads=foldable_global_reads,
         )
         if resolved is None:
             if dest_locator is None:
@@ -878,7 +871,6 @@ def run_snapshot_constant_fixpoint(
     *,
     max_iterations: int | None = None,
     state_var_gaddr: int | None = None,
-    foldable_global_reads: object | None = None,
 ) -> SnapshotConstantFixpointResult:
     """Compute conservative exact constants at each snapshot block boundary.
 
@@ -886,9 +878,8 @@ def run_snapshot_constant_fixpoint(
     Meet semantics are intersection-on-equality: a fact survives only when every
     predecessor proves the same constant.
 
-    ``state_var_gaddr`` / ``foldable_global_reads`` thread a *global* dispatcher
-    state variable (gaddr-keyed in the stack map) and reaching-defs-sound
-    static-initializer global reads through the per-block transfer.
+    ``state_var_gaddr`` threads a *global* dispatcher state variable
+    (gaddr-keyed in the stack map) through the per-block transfer.
     """
 
     block_serials = tuple(sorted(flow_graph.blocks))
@@ -942,7 +933,6 @@ def run_snapshot_constant_fixpoint(
             in_reg,
             state_var_stkoff,
             state_var_gaddr=state_var_gaddr,
-            foldable_global_reads=foldable_global_reads,
         )
 
         if out_stk != out_stk_maps.get(serial, {}) or out_reg != out_reg_maps.get(

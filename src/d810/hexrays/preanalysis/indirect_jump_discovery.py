@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 from d810.core import ida_compat
 from d810.core.logging import getLogger
+from d810.hexrays.utils.table_utils import read_table_entries
 
 logger = getLogger("d810.hexrays.preanalysis.indirect_jump_discovery")
 
@@ -453,6 +454,12 @@ def discover_indirect_jump_table(
         return None
     if declared_count and declared_count < table_count:
         table_count = int(declared_count)
+    if len(read_table_entries(int(table_address), table_count)) != table_count:
+        logger.debug(
+            "code writes the jump table at 0x%X; its targets are unknown",
+            int(table_address),
+        )
+        return None
 
     target_eas = tuple(raw[index] for index in range(table_count))
     unique_targets = sorted({int(t) for t in target_eas if t})

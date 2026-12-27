@@ -76,9 +76,6 @@ from d810.analyses.control_flow.graph_checks import reachable_from_adjacency
 from d810.analyses.control_flow.logical_route_endpoint import (
     is_exact_logical_function_exit_shape,
 )
-from d810.analyses.value_flow.global_init_fold import (
-    compute_initializer_stable_global_reads,
-)
 from d810.analyses.value_flow.state_write import (
     FORWARD_EVAL_SUPPORTED_BINARY_OPS,
     forward_eval_instruction,
@@ -142,7 +139,6 @@ from d810.analyses.control_flow.state_carrier import (
     prove_u32_state_setup_tail,
     prove_exact_u32_state_transform_feeder,
 )
-from d810.capabilities.providers import get_condition_chain_walkers
 from d810.ir.flowgraph import (
     BlockSnapshot,
     FlowGraph,
@@ -7958,42 +7954,6 @@ def _detect_global_state_var(flow_graph, dispatcher_entry_serial: int) -> int | 
     return None
 
 
-def _compute_foldable_global_reads(
-    flow_graph, dispatcher_entry_serial: int, initial_handler_serial: int | None
-):
-    """Reaching-defs-sound ``{read_ea: {gaddr: init}}`` for data-dependent globals.
-
-    Computed over EVERY global the function reads: a handler can compute its next
-    state from a writable global it later mutates (Approov: ``state = (qword |=
-    0xF6A20)``), and the read folds to the global's static ``.data`` initializer
-    ONLY where reaching-defs proves no store reaches it.
-
-    The reaching-defs is anchored at the INITIAL handler (the dispatcher's target
-    for the entry state), with the dispatcher entry as a *barrier* whose incoming
-    edges are cut.  A flattened handler routes back through the dispatcher by the
-    state value, so on the raw CFG the initial handler's own back-edge would make
-    its first read look store-reachable via an infeasible self-loop.  Anchoring at
-    the initial handler + cutting the dispatcher gives the real straight-line
-    execution prefix: the initial handler runs first, before any handler store, so
-    its global read is store-free; every other handler is reached only through the
-    (cut) dispatcher and is therefore NOT folded (its store-freeness is unproven --
-    a prior handler may have mutated the global).  Sound per read site, strictly
-    narrower than blanket ``fold_writable_constants``.  Empty when no initial
-    handler is known or no IDB read seam.
-    """
-    if initial_handler_serial is None:
-        return {}
-    fetch = getattr(get_condition_chain_walkers(), "fetch_idb_value", None)
-    if fetch is None:
-        return {}
-    return compute_initializer_stable_global_reads(
-        flow_graph,
-        fetch,
-        barrier_serials={int(dispatcher_entry_serial)},
-        entry_override=int(initial_handler_serial),
-    )
-
-
 def block_has_live_carrier_write(
     block: BlockSnapshot,
     state_var_stkoff: int | None = None,
@@ -8053,7 +8013,6 @@ def _resolve_back_edge_states(
     dispatcher_entry: int,
     max_depth: int,
     state_var_gaddr: int | None = None,
-    foldable_global_reads: object | None = None,
     target_back_edges: frozenset[int] | None = None,
     _path_state_pop_budget: object | None = None,
 ) -> dict[int, dict[int | None, set[int]]]:
@@ -8069,8 +8028,7 @@ def _resolve_back_edge_states(
     folds to two distinct states across different region paths is a
     predecessor-partitioned (opaque-split) write and is reported as ambiguous.
 
-    ``state_var_gaddr`` / ``foldable_global_reads`` enable a *global* state
-    variable (see :func:`recover_state_write_transitions_via_partitioned_fixpoint`):
+    ``state_var_gaddr`` enables a *global* state variable (see :func:`recover_state_write_transitions_via_partitioned_fixpoint`):
     next-state writes/reads of that global are tracked/folded, and the recorded
     state is read from the gaddr key instead of the stack offset.
     """
@@ -8290,7 +8248,6 @@ def _resolve_back_edge_states(
                 dict(in_reg),
                 soff,
                 state_var_gaddr=state_var_gaddr,
-                foldable_global_reads=foldable_global_reads,
                 _projection_cache=projection_cache,
             )
             succs = tuple(int(s) for s in block.succs)
@@ -8568,7 +8525,6 @@ class _ResolverContext:
     read_key: int
     effective_stkoff: int
     state_var_gaddr: int | None
-    foldable_global_reads: object | None
     seeded: dict
     emu: object | None
     live_block_for: object | None
@@ -9164,7 +9120,6 @@ def _abstract_partition_states(ctx: _ResolverContext, block):
             dict(ctx.fp.out_reg_maps.get(ip, {})),
             ctx.effective_stkoff,
             state_var_gaddr=ctx.state_var_gaddr,
-            foldable_global_reads=ctx.foldable_global_reads,
         )
         ev = _folded_state_from_maps(ctx, out_stk, out_reg)
         if ev is None:
@@ -9638,7 +9593,6 @@ def _transfer_snapshot_constant_block_nested_safe(
     state_var_stkoff: int,
     *,
     state_var_gaddr: int | None = None,
-    foldable_global_reads: object | None = None,
 ) -> tuple[dict[int, int], dict[int, int]]:
     """Transfer a strictly admitted glue block without leaking TEMP aliases."""
     stk_map = dict(in_stk_map)
@@ -9654,7 +9608,6 @@ def _transfer_snapshot_constant_block_nested_safe(
                 mba=None,
                 state_var_lvar_idx=None,
                 state_var_gaddr=state_var_gaddr,
-                foldable_global_reads=foldable_global_reads,
             )
             continue
         destination = _constant_dest_locator_snapshot(insn)
@@ -9720,12 +9673,10 @@ def _transitive_glue_partition_transitions(ctx, pred, block, edge_states):
                 break
             g_stk, g_reg = _transfer_snapshot_constant_block_nested_safe(
                 glue, in_stk, in_reg, ctx.effective_stkoff,
-                state_var_gaddr=ctx.state_var_gaddr,
-                foldable_global_reads=ctx.foldable_global_reads)
+                state_var_gaddr=ctx.state_var_gaddr)
             o_stk, o_reg = _transfer_snapshot_constant_block(
                 block, g_stk, g_reg, ctx.effective_stkoff,
-                state_var_gaddr=ctx.state_var_gaddr,
-                foldable_global_reads=ctx.foldable_global_reads)
+                state_var_gaddr=ctx.state_var_gaddr)
             ev = _folded_state_from_maps(ctx, o_stk, o_reg)
             if ev is None:
                 break
@@ -10175,39 +10126,15 @@ def recover_state_write_transitions_via_partitioned_fixpoint(
         )
     else:
         effective_stkoff = -1
-    # A handler can write its NEXT state through a global it reads (Approov:
-    # ``state = (qword |= 0xF6A20)`` where ``qword`` is a zero-initialised ``.data``
-    # global).  ``state_var_gaddr`` flags the rarer case where a global IS the
-    # dispatcher state variable (Hex-Rays forward-substituted the ``state = global``
-    # copy into the header); ``None`` for the ordinary stack/register state var.
-    # ``foldable_global_reads`` folds reaching-defs-stable global reads to their
-    # static initializer -- anchored at the INITIAL handler (the dispatcher target
-    # for the entry state), which runs before any handler store -- so the
-    # data-dependent next-state resolves.  None/empty -> unchanged behaviour.
+    # ``state_var_gaddr`` flags the rare case where a global IS the dispatcher
+    # state variable (Hex-Rays forward-substituted the ``state = global`` copy into
+    # the header); ``None`` for the ordinary stack/register state var.
     state_var_gaddr = _detect_global_state_var(flow_graph, disp)
-    initial_handler = (
-        _resolved_dispatcher_target(dispatcher, int(initial_state))
-        if initial_state is not None
-        else None
-    )
-    foldable_global_reads = _compute_foldable_global_reads(
-        flow_graph, disp, initial_handler
-    )
     read_key = int(state_var_gaddr) if state_var_gaddr is not None else effective_stkoff
-    if foldable_global_reads and logger.debug_on:
-        logger.debug(
-            "partitioned_fixpoint: global init folds (init_handler=%s) %s",
-            initial_handler,
-            {
-                hex(ea): {hex(g): hex(v) for g, v in m.items()}
-                for ea, m in foldable_global_reads.items()
-            },
-        )
     fp = run_snapshot_constant_fixpoint(
         flow_graph,
         effective_stkoff,
         state_var_gaddr=state_var_gaddr,
-        foldable_global_reads=foldable_global_reads,
     )
     seeded: dict[int, dict[int | None, set[int]]] = {}
 
@@ -10244,7 +10171,6 @@ def recover_state_write_transitions_via_partitioned_fixpoint(
         read_key=read_key,
         effective_stkoff=effective_stkoff,
         state_var_gaddr=state_var_gaddr,
-        foldable_global_reads=foldable_global_reads,
         seeded=seeded,
         emu=emu,
         live_block_for=live_block_for,
@@ -10285,7 +10211,6 @@ def recover_state_write_transitions_via_partitioned_fixpoint(
             dispatcher_entry=disp,
             max_depth=_MAX_CORRIDOR_DEPTH,
             state_var_gaddr=state_var_gaddr,
-            foldable_global_reads=foldable_global_reads,
             target_back_edges=frozenset(row.pred for row in deferred),
         )
         resolver_ctx = replace(resolver_ctx, seeded=seeded)

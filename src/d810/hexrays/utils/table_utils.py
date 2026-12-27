@@ -27,6 +27,10 @@ if TYPE_CHECKING:
     from ida_hexrays import mblock_t
 
 from d810.core import getLogger
+from d810.hexrays.utils.ida_utils import (
+    is_never_written_var,
+    never_written_item_end,
+)
 
 logger = getLogger(__name__)
 
@@ -124,6 +128,24 @@ def read_global_value(ea: int, size: int) -> Optional[int]:
 
 
 # ---------------------------------------------------------------------------
+# 3b. read_constant_global
+# ---------------------------------------------------------------------------
+def read_constant_global(ea: int, size: int) -> Optional[int]:
+    """Read a global like :func:`read_global_value`, unless code writes it.
+
+    A global that anything writes is not a constant.  The database holds only
+    its initial value, so what a later read returns is unknown.
+    """
+    value = read_global_value(ea, size)
+    if value is None:
+        return None
+    if not is_never_written_var(ea, size):
+        logger.debug("code writes the global at %#x; value unknown", ea)
+        return None
+    return value
+
+
+# ---------------------------------------------------------------------------
 # 4. read_table_entries
 # ---------------------------------------------------------------------------
 def read_table_entries(base_ea: int, count: int, entry_size: int = 8) -> List[int]:
@@ -142,13 +164,20 @@ def read_table_entries(base_ea: int, count: int, entry_size: int = 8) -> List[in
     -------
     list[int]
         Raw integer values read from the table.  Stops early if a read
-        fails.
+        fails or if code writes the entry.
     """
     entries: List[int] = []
+    constant_end = base_ea
     for i in range(count):
-        val = read_global_value(base_ea + i * entry_size, entry_size)
+        entry_ea = base_ea + i * entry_size
+        val = read_global_value(entry_ea, entry_size)
         if val is None:
             break
+        if entry_ea + entry_size > constant_end:
+            checked_end = never_written_item_end(entry_ea, entry_size)
+            if checked_end is None:
+                break
+            constant_end = checked_end
         entries.append(val)
     return entries
 
@@ -320,7 +349,7 @@ def find_xor_with_globals(blk: "mblock_t") -> List[XorKeyInfo]:
 
             # If we matched, read the global and record the result
             if immediate is not None and global_addr is not None:
-                gval = read_global_value(global_addr, 4)
+                gval = read_constant_global(global_addr, 4)
                 if gval is not None:
                     xor_key = immediate ^ gval
                     results.append(
@@ -415,7 +444,7 @@ def analyze_table_encoding(
             elif ins.l.t == ida_hexrays.mop_v or ins.r.t == ida_hexrays.mop_v:
                 # XOR with global -- try to read the value
                 gaddr = ins.l.g if ins.l.t == ida_hexrays.mop_v else ins.r.g
-                gval = read_global_value(gaddr, 4)
+                gval = read_constant_global(gaddr, 4)
                 if gval is not None:
                     has_xor = True
                     # The key is derived from the global; simplified heuristic

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from d810.core import ida_compat
-
 
 @lru_cache(maxsize=1)
 def _idaapi():
@@ -89,36 +87,23 @@ def fetch_idb_value(address: int, size: int) -> int | None:
     return int(reader(address))
 
 
-def segment_is_read_only(addr: int) -> bool:
+def is_never_written_var(address: int, size: int = 1) -> bool:
+    """Return whether no code writes the data item holding a read.
+
+    Same rule as ``d810.hexrays.utils.ida_utils.is_never_written_var``.  This
+    module must stay importable without IDA, so it cannot import that one.
+    """
     try:
         idaapi = _idaapi()
     except (ImportError, ModuleNotFoundError):
         return False
-    if getattr(idaapi, "getseg", None) is None:
-        return False
-    seg = ida_compat.get_segment(idaapi, addr)
-    if seg is None:
-        return False
-    read_perm = getattr(idaapi, "SEGPERM_READ", 1)
-    write_perm = getattr(idaapi, "SEGPERM_WRITE", 2)
-    perm = int(getattr(seg, "perm", 0) or 0)
-    return (perm & read_perm) != 0 and (perm & write_perm) == 0
-
-
-def is_never_written_var(address: int) -> bool:
-    try:
-        idaapi = _idaapi()
-    except (ImportError, ModuleNotFoundError):
-        return False
-    xrefblk_t = getattr(idaapi, "xrefblk_t", None)
-    if xrefblk_t is None:
-        return False
-    ref_finder = xrefblk_t()
-    xref_data = getattr(idaapi, "XREF_DATA", 1)
-    dr_w = getattr(idaapi, "dr_W", None)
-    is_ok = ref_finder.first_to(address, xref_data)
-    while is_ok:
-        if dr_w is not None and ref_finder.type == dr_w:
-            return False
-        is_ok = ref_finder.next_to()
+    start = min(idaapi.get_item_head(address), address)
+    end = max(start + idaapi.get_item_size(start), address + max(size, 1))
+    for ea in range(start, end):
+        ref_finder = idaapi.xrefblk_t()
+        is_ok = ref_finder.first_to(ea, idaapi.XREF_DATA)
+        while is_ok:
+            if ref_finder.type == idaapi.dr_W:
+                return False
+            is_ok = ref_finder.next_to()
     return True

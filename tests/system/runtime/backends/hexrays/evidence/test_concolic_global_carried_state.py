@@ -1,28 +1,16 @@
-"""Runtime regression test: concolic engine recovers a GLOBAL-CARRIED next-state.
+"""The concolic engine must not guess a next state read from a written global.
 
-Ticket llr-k8oa.  ``approov_vm_dispatcher`` is a real switch state machine whose
-entry-state (``0xF6A1F``) writes its next state THROUGH a writable ``.data`` global:
+``approov_vm_dispatcher`` is a switch state machine whose entry state (``0xF6A1F``)
+writes its next state through a writable ``.data`` global:
 
-    case 0xF6A1F:  opcode = (int)(approov_qword |= 0xF6A20);  // -> 0xF6A20
+    case 0xF6A1F:  opcode = (int)(approov_qword |= 0xF6A20);
 
-Before the fix the :class:`ConcolicEmulationEngine` abstained (``recover -> None``,
-map_rows=0) on this shape for two compounding reasons, both verified against the live
-binary and both fixed here:
+The database says ``approov_qword`` starts at 0, which would give ``0xF6A20``.  But the
+function also sets bit ``0x40`` in it before returning, so a second call reads
+``0xF6A60`` and never leaves the loop.  A global that code writes is not a constant
+(d81-vm9m), so the next state is unknown and the engine must abstain.
 
-* **read/write slot split** -- the dispatcher COMPARES a header copy of the slot the
-  handlers WRITE (``var_C = var_8`` at the loop head), so anchoring on the compared
-  copy made initial-state recovery + the handler write-scan miss everything.  The
-  engine now follows the dispatcher-header copy back to the write-source slot
-  (``_resolve_state_var_alias``), exactly like the legacy ``minimal_state_recovery``.
-* **global-carried fold** -- the next-state write ``state = (int)approov_qword`` after
-  ``approov_qword |= 0xF6A20`` cannot fold instruction-by-instruction (the writable
-  global read is "not defined" in a fresh env).  The block fold now steps the WHOLE
-  block via the proven legacy forward-fold with reaching-defs-sound initializer folding
-  (``foldable_global_reads``), so the in-block ``|=`` write + readback resolves.
-
-The result is map_rows 0 -> 3 with the global-carried transition
-``0xF6A1F -> 0xF6A20`` recovered.  IDA-dependent (live ``mba`` + ``.data`` reads) ->
-system/runtime.
+IDA-dependent (live ``mba`` + ``.data`` reads) -> system/runtime.
 """
 
 from __future__ import annotations
@@ -54,11 +42,6 @@ from d810.ir.expressions import ValueOpKind
 from d810.ir.instructions import Instruction, InstructionMemoryAccess, InstructionMemoryAccessKind
 from d810.ir.varnode import Space, Varnode
 
-#: The entry-state handler's global-carried next-state (Approov source line
-#: ``opcode = (int)(approov_qword |= 1010208)`` -> 0xF6A20).
-_ENTRY_STATE = 0xF6A1F
-_GLOBAL_CARRIED_NEXT = 0xF6A20
-_STATE_B_NEXT = 0xF6A1E  # case 0xF6A20: opcode = 0xF6A1E (direct write)
 
 
 def test_whole_block_fold_forgets_state_after_aliasing_store(monkeypatch) -> None:
@@ -94,7 +77,7 @@ def test_whole_block_fold_forgets_state_after_aliasing_store(monkeypatch) -> Non
     resolver = emulation_dispatcher_resolver.EmulationDispatcherResolver(mba=None)
 
     assert resolver._fold_state_write_whole_block(
-        SimpleNamespace(head=first), state_stkoff, {}
+        SimpleNamespace(head=first), state_stkoff
     ) is None
 
 
@@ -112,7 +95,7 @@ def test_concolic_arm_collector_rejects_literal_before_alias_store() -> None:
     )
 
     assert ConcolicEmulationEngine._block_state_arms(
-        host, SimpleNamespace(head=first, serial=1), 0x364, {}
+        host, SimpleNamespace(head=first, serial=1), 0x364
     ) == []
 
 
@@ -124,7 +107,7 @@ def test_concolic_arm_collector_rejects_partial_literal_after_alias_store() -> N
     first.next = second
 
     assert ConcolicEmulationEngine._block_state_arms(
-        SimpleNamespace(), SimpleNamespace(head=first, serial=1), 0x364, {}
+        SimpleNamespace(), SimpleNamespace(head=first, serial=1), 0x364
     ) == []
 
 
@@ -148,18 +131,18 @@ def _get_func_ea(name: str) -> int:
 def approov_setup(ida_database, configure_hexrays, setup_libobfuscated_funcs):
     if not idaapi.init_hexrays_plugin():
         pytest.skip("Hex-Rays decompiler plugin not available")
-    # The global fold consumes the live condition-chain walker provider (forward_eval_insn +
-    # fetch_idb_value); start_d810 registers it in production, here we do it directly.
+    # The whole-block fold consumes the live condition-chain walker provider
+    # (forward_eval_insn); start_d810 registers it in production, here we do it directly.
     register_condition_chain_walkers(build_condition_chain_walker_provider())
     return ida_database
 
 
 class TestConcolicGlobalCarriedNextState:
-    """The concolic engine recovers a global-carried state machine (llr-k8oa)."""
+    """The concolic engine abstains when a written global carries the state."""
 
     binary_name = _get_default_binary()
 
-    def test_concolic_recovers_global_carried_next_state(self, approov_setup) -> None:
+    def test_concolic_does_not_guess_the_written_global(self, approov_setup) -> None:
         func_ea = _get_func_ea("approov_vm_dispatcher")
         if func_ea == idaapi.BADADDR:
             pytest.skip("Function 'approov_vm_dispatcher' not found")
@@ -179,25 +162,4 @@ class TestConcolicGlobalCarriedNextState:
         # Production anchors on the COMPARED slot; the engine must follow the
         # dispatcher-header copy to the write slot internally.
         engine = ConcolicEmulationEngine(mba=mba, enabled=True)
-        machine = engine.recover(graph, anchors)
-
-        assert machine is not None, (
-            "concolic engine abstained (map_rows=0) on the global-carried machine"
-        )
-        # map_rows 0 -> >=3 (the three reachable states).
-        states = {int(r.state_const) for r in machine.rows}
-        assert _ENTRY_STATE in states
-        assert _GLOBAL_CARRIED_NEXT in states
-        assert len(machine.rows) >= 3
-
-        # The global-carried transition 0xF6A1F -> 0xF6A20 is recovered.
-        by_src = {
-            int(t.src_state): {int(s) for s in t.next_states}
-            for t in machine.transitions
-        }
-        assert by_src.get(_ENTRY_STATE) == {_GLOBAL_CARRIED_NEXT}, (
-            "global-carried next-state 0xF6A1F -> 0xF6A20 not recovered: "
-            f"{by_src.get(_ENTRY_STATE)!r}"
-        )
-        # The sibling direct-write transition still resolves (no regression).
-        assert by_src.get(_GLOBAL_CARRIED_NEXT) == {_STATE_B_NEXT}
+        assert engine.recover(graph, anchors) is None

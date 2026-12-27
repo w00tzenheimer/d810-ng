@@ -443,10 +443,8 @@ def test_sequence_forgets_state_result_after_unknown_alias_store() -> None:
     assert _STATE_STKOFF not in stk
 
 
-def test_canonical_global_read_can_use_reaching_initializer() -> None:
+def test_canonical_global_read_uses_only_the_stable_global_reader() -> None:
     global_cell = 0x180030000
-    stk: dict[int, int] = {}
-    reg: dict[int, int] = {}
     instruction = Instruction(
         ValueOpKind.MOVE,
         inputs=(_global(global_cell),),
@@ -454,16 +452,28 @@ def test_canonical_global_read_can_use_reaching_initializer() -> None:
         attrs={"ea": 0x180010000},
     )
 
-    result = forward_eval_instruction(
+    stk: dict[int, int] = {}
+    constant = forward_eval_instruction(
         instruction,
         stk,
-        reg,
+        {},
         _STATE_STKOFF,
-        foldable_global_reads={0x180010000: {global_cell: 0xCAFEBABE}},
+        fetch_stable_global_value=lambda _ea, _size: 0xCAFEBABE,
     )
-
-    assert result == 0xCAFEBABE
+    assert constant == 0xCAFEBABE
     assert stk[_STATE_STKOFF] == 0xCAFEBABE
+
+    # The reader refuses a global that code writes, so the state is unknown.
+    stk = {}
+    written = forward_eval_instruction(
+        instruction,
+        stk,
+        {},
+        _STATE_STKOFF,
+        fetch_stable_global_value=lambda _ea, _size: None,
+    )
+    assert written is None
+    assert _STATE_STKOFF not in stk
 
 
 def test_resolve_varnode_does_not_require_hexrays_mop_type_names() -> None:

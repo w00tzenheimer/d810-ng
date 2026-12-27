@@ -54,16 +54,13 @@ from idaapi import BADADDR
 if TYPE_CHECKING:
     from ida_hexrays import mblock_t, minsn_t
 
-from d810.backends.hexrays.evidence.global_constness import (
-    capture_hexrays_global_const_evidence,
-)
 from d810.core import getLogger
 from d810.hexrays.utils.table_utils import (
     find_table_reference,
     find_xor_with_globals,
     get_func_safe,
     is_valid_database_ea,
-    read_global_value,
+    read_constant_global,
     validate_code_target,
 )
 
@@ -86,24 +83,6 @@ MIN_SUB_OFFSET: int = 0x10000
 
 MAX_SUB_OFFSET: int = 0x1000000
 """Maximum value for the Hikari sub-offset pattern."""
-
-
-def _read_stable_pointer(ea: int, size: int) -> Optional[int]:
-    """Read a call-table entry unless code writes it.
-
-    A global that anything writes is not a constant.  The database holds only
-    its initial value, so the target of the call is unknown.
-    """
-    value = read_global_value(ea, size)
-    if value is None:
-        return None
-    if capture_hexrays_global_const_evidence(ea, size).has_direct_write:
-        logger.debug(
-            "IndirectCallResolver: code writes entry %#x; target unknown",
-            ea,
-        )
-        return None
-    return value
 
 
 # ---------------------------------------------------------------------------
@@ -492,7 +471,7 @@ class IndirectCallResolver(FlowOptimizationRule):
         if t == ida_hexrays.mop_r:
             return reg_values.get(mop.r)
         if t == ida_hexrays.mop_v:
-            return _read_stable_pointer(mop.g, 8)
+            return read_constant_global(mop.g, 8)
         if t == ida_hexrays.mop_a and mop.a is not None:
             if mop.a.t == ida_hexrays.mop_v:
                 # ``mop_a(mop_v)`` is the address of the global, not a load
@@ -541,7 +520,7 @@ class IndirectCallResolver(FlowOptimizationRule):
                 entry_addr = offs
             else:
                 return None
-            return _read_stable_pointer(entry_addr, 8)
+            return read_constant_global(entry_addr, 8)
         return None
 
     # ------------------------------------------------------------------
@@ -575,7 +554,7 @@ class IndirectCallResolver(FlowOptimizationRule):
             ):
                 global_ea = prev.l.a.g
                 # Validate that the first entry of this table looks like code
-                first_entry = read_global_value(global_ea, 8)
+                first_entry = read_constant_global(global_ea, 8)
                 if first_entry is not None and first_entry != 0:
                     if validate_code_target(first_entry):
                         return global_ea
@@ -812,7 +791,7 @@ class IndirectCallResolver(FlowOptimizationRule):
             return None
 
         entry_addr = table_ea + index * entry_size
-        entry_val = _read_stable_pointer(entry_addr, entry_size)
+        entry_val = read_constant_global(entry_addr, entry_size)
         if entry_val is None:
             logger.debug(
                 "IndirectCallResolver: failed to read table entry at %#x",

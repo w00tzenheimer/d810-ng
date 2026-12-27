@@ -21,6 +21,7 @@ from d810.hexrays.preanalysis.indirect_jump_discovery import (
     DiscoveredIndirectJumpTable,
     discover_indirect_jump_table,
 )
+from d810.hexrays.utils.table_utils import read_table_entries
 logger = getLogger("d810.optimizers.indirect_jump_table")
 
 
@@ -256,12 +257,16 @@ def analyze_tigress_indirect_dispatcher_from_config(
             discovered.source,
         )
 
-    import ida_bytes  # type: ignore[import-untyped]
-
-    raw_targets = tuple(
-        int(ida_bytes.get_qword(int(table_address) + index * 8))
-        for index in range(int(table_count))
-    )
+    raw_entries = read_table_entries(int(table_address), int(table_count))
+    if len(raw_entries) != int(table_count):
+        logger.info(
+            "Tigress indirect dispatcher at 0x%X: table 0x%X is unreadable or "
+            "written by code; its targets are unknown",
+            int(getattr(mba, "entry_ea", 0) or 0),
+            int(table_address),
+        )
+        return None
+    raw_targets = tuple(raw_entries)
     unique_targets = sorted({target for target in raw_targets if target})
     next_target_by_ea = {
         int(target): (

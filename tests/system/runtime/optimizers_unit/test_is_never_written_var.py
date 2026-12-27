@@ -2,7 +2,7 @@
 
 is_never_written_var checks whether a variable at a given address is never
 written to by any code. It returns True only when:
-  - No data xref of type dr_W points to the address
+  - No data xref of type dr_W points to any byte of its data item
 
 These tests use real IDA APIs against libobfuscated.dll to test the function's
 branching logic with actual database state.

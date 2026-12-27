@@ -39,11 +39,16 @@ if TYPE_CHECKING:
     from ida_hexrays import mblock_t
 
 from d810.core import getLogger
+from d810.hexrays.utils.ida_utils import (
+    is_never_written_var,
+    never_written_item_end,
+)
 from d810.hexrays.utils.table_utils import (
     TableEncoding,
     analyze_table_encoding,
     decode_table_entry,
     find_table_reference,
+    read_constant_global,
     read_global_value,
     validate_code_target,
 )
@@ -202,13 +207,19 @@ class IndirectBranchResolver(FlowOptimizationRule):
             base_offset,
         )
         base_offset = self._resolve_base_offset_value(base_offset, runtime_globals)
+        if base_offset is None:
+            logger.debug(
+                "IndirectBranchResolver: code writes the table base; block %d left as is",
+                blk.serial,
+            )
+            return 0
 
         # 4. Determine table size (trace index bounds)
         max_entries = self._trace_index_bounds_in_blocks(candidate_blocks)
 
         # 5. Read and decode table entries
         func_start, func_end = self._get_function_bounds(blk)
-        raw_entries = self._read_table_entries_with_overrides(
+        raw_entries, written_entries = self._read_table_entries_with_overrides(
             table_ea,
             max_entries,
             entry_size=self.table_entry_size,
@@ -216,7 +227,13 @@ class IndirectBranchResolver(FlowOptimizationRule):
         )
 
         targets = self._decode_valid_targets(
-            raw_entries, encoding, xor_key, base_offset, func_start, func_end
+            raw_entries,
+            encoding,
+            xor_key,
+            base_offset,
+            func_start,
+            func_end,
+            written_entries,
         )
         if not targets and encoding != TableEncoding.DIRECT:
             fallback_encodings = (
@@ -239,7 +256,13 @@ class IndirectBranchResolver(FlowOptimizationRule):
                     else 0
                 )
                 alt_targets = self._decode_valid_targets(
-                    raw_entries, fallback, fb_key, fb_base, func_start, func_end
+                    raw_entries,
+                    fallback,
+                    fb_key,
+                    fb_base,
+                    func_start,
+                    func_end,
+                    written_entries,
                 )
                 if alt_targets:
                     logger.info(
@@ -402,13 +425,15 @@ class IndirectBranchResolver(FlowOptimizationRule):
         if t == ida_hexrays.mop_r:
             return reg_values.get(mop.r)
         if t == ida_hexrays.mop_v:
+            if not is_never_written_var(mop.g, 8):
+                return None
             value = read_global_value(mop.g, 8)
             if value is not None:
                 return value
             return int(mop.g) & 0xFFFFFFFFFFFFFFFF
         if t == ida_hexrays.mop_a and mop.a is not None:
             if mop.a.t == ida_hexrays.mop_v:
-                return read_global_value(mop.a.g, 8)
+                return read_constant_global(mop.a.g, 8)
             return IndirectBranchResolver._eval_operand_to_ea(mop.a, reg_values)
         if t == ida_hexrays.mop_d and mop.d is not None:
             return IndirectBranchResolver._eval_insn_to_ea(mop.d, reg_values)
@@ -437,7 +462,7 @@ class IndirectBranchResolver(FlowOptimizationRule):
             offs = IndirectBranchResolver._eval_operand_to_ea(insn.r, reg_values)
             if base is None or offs is None:
                 return None
-            return read_global_value((base + offs) & 0xFFFFFFFFFFFFFFFF, 8)
+            return read_constant_global((base + offs) & 0xFFFFFFFFFFFFFFFF, 8)
         return None
 
     @staticmethod
@@ -525,7 +550,7 @@ class IndirectBranchResolver(FlowOptimizationRule):
             g = int(mop.g) & 0xFFFFFFFFFFFFFFFF
             if g in global_values:
                 return global_values[g]
-            return read_global_value(g, 8)
+            return read_constant_global(g, 8)
         if t == ida_hexrays.mop_a and mop.a is not None:
             if mop.a.t == ida_hexrays.mop_v:
                 return int(mop.a.g) & 0xFFFFFFFFFFFFFFFF
@@ -541,16 +566,22 @@ class IndirectBranchResolver(FlowOptimizationRule):
         *,
         entry_size: int,
         global_overrides: dict[int, int],
-    ) -> List[int]:
-        """Read table entries with runtime global-write overrides."""
+    ) -> tuple[List[int], frozenset[int]]:
+        """Read table entries with runtime global-write overrides.
+
+        Also returns the indices of the entries that code writes and that no
+        override supplies.  The database holds only their initial value.
+        """
         entries: List[int] = []
+        written: set[int] = set()
         if entry_size <= 0:
-            return entries
+            return entries, frozenset()
         if entry_size >= 8:
             mask = 0xFFFFFFFFFFFFFFFF
         else:
             mask = (1 << (entry_size * 8)) - 1
 
+        constant_end = table_ea
         for i in range(count):
             entry_ea = (table_ea + i * entry_size) & 0xFFFFFFFFFFFFFFFF
             if entry_ea in global_overrides:
@@ -559,9 +590,15 @@ class IndirectBranchResolver(FlowOptimizationRule):
             value = read_global_value(entry_ea, entry_size)
             if value is None:
                 break
+            if entry_ea + entry_size > constant_end:
+                checked_end = never_written_item_end(entry_ea, entry_size)
+                if checked_end is None:
+                    written.add(i)
+                else:
+                    constant_end = checked_end
             entries.append(int(value) & mask)
 
-        return entries
+        return entries, frozenset(written)
 
     @staticmethod
     def _decode_valid_targets(
@@ -571,11 +608,16 @@ class IndirectBranchResolver(FlowOptimizationRule):
         base_offset: int,
         func_start: int,
         func_end: int,
+        written_entries: frozenset[int],
     ) -> List[int]:
-        """Decode raw table entries and keep targets that validate as code."""
+        """Decode raw table entries and keep targets that validate as code.
+
+        Returns no targets when code writes one of the table's entries: the jump
+        may then go somewhere else, and a partial target list would be wrong.
+        """
         targets: List[int] = []
         consecutive_invalid = 0
-        for raw in raw_entries:
+        for index, raw in enumerate(raw_entries):
             if raw == 0:
                 consecutive_invalid += 1
                 if consecutive_invalid >= MAX_CONSECUTIVE_INVALID:
@@ -584,6 +626,8 @@ class IndirectBranchResolver(FlowOptimizationRule):
 
             target = decode_table_entry(raw, encoding, xor_key, base_offset)
             if validate_code_target(target, func_start, func_end):
+                if index in written_entries:
+                    return []
                 targets.append(target)
                 consecutive_invalid = 0
             else:
@@ -595,13 +639,19 @@ class IndirectBranchResolver(FlowOptimizationRule):
     @staticmethod
     def _resolve_base_offset_value(
         base_offset: int, global_overrides: dict[int, int]
-    ) -> int:
-        """Resolve OFFSET base from runtime writes or the IDB when possible."""
+    ) -> Optional[int]:
+        """Resolve OFFSET base from runtime writes or the IDB when possible.
+
+        Returns ``None`` when code writes the base elsewhere, so its value is
+        unknown.
+        """
         if base_offset == 0:
             return 0
         base_ea = int(base_offset) & 0xFFFFFFFFFFFFFFFF
         if base_ea in global_overrides:
             return global_overrides[base_ea] & 0xFFFFFFFFFFFFFFFF
+        if not is_never_written_var(base_ea, 8):
+            return None
         db_value = read_global_value(base_ea, 8)
         if db_value not in (None, 0):
             return int(db_value) & 0xFFFFFFFFFFFFFFFF

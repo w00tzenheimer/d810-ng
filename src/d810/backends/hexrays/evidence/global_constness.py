@@ -154,7 +154,6 @@ def capture_hexrays_global_const_evidence(
     size: int,
     *,
     reaching_write: bool = False,
-    initializer_stable_at_read: bool = False,
 ) -> GlobalConstEvidence:
     """Capture architecture-neutral facts for one concrete IDB memory read."""
 
@@ -172,7 +171,6 @@ def capture_hexrays_global_const_evidence(
         item_kind=item_kind,
         has_direct_write=_has_direct_write(item_head, item_end),
         reaching_write=bool(reaching_write),
-        initializer_stable_at_read=bool(initializer_stable_at_read),
         value=value,
         value_is_pointer_like=(
             False if value is None else _value_is_pointer_like(value, int(size))
@@ -234,7 +232,6 @@ def decide_hexrays_global_read(
     policy: GlobalConstPolicy = GlobalConstPolicy.STRICT,
     allow_executable_readonly: bool = False,
     reaching_write: bool = False,
-    initializer_stable_at_read: bool = False,
     rva_guard: bool = True,
     value_reaches_dereference: bool | None = None,
 ) -> GlobalConstDecision:
@@ -251,7 +248,6 @@ def decide_hexrays_global_read(
             address,
             size,
             reaching_write=reaching_write,
-            initializer_stable_at_read=initializer_stable_at_read,
         ),
         value_reaches_dereference=value_reaches_dereference,
     )

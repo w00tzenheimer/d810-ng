@@ -133,6 +133,7 @@ from d810.hexrays.preanalysis.stkpnts_preanalysis import (
     unregister_stkpnts_preanalysis_handler,
 )
 from d810.hexrays.utils.hexrays_formatters import maturity_to_string
+from d810.hexrays.utils.table_utils import read_constant_global
 from d810.hexrays.hooks.optimization_suppression import (
     suppress_d810_optimization,
 )
@@ -2279,7 +2280,6 @@ def _sv_mem_addr_set(op, state):
 
 
 def _sv_resolve_source(op, state, *, is_lea: bool):
-    import ida_bytes  # type: ignore[import-untyped]
     import idaapi  # type: ignore[import-untyped]
 
     if op.type == idaapi.o_imm:
@@ -2294,10 +2294,10 @@ def _sv_resolve_source(op, state, *, is_lea: bool):
             return frozenset(aset)
         out: set[int] = set()
         for a in aset:
-            try:
-                out.add(ida_bytes.get_dword(a))
-            except Exception:
+            value = read_constant_global(a, 4)
+            if value is None:
                 return None
+            out.add(value)
             if len(out) > _MAX_SET:
                 return None
         return frozenset(out) if out else None

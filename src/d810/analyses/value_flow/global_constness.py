@@ -26,12 +26,11 @@ class GlobalConstReason(str, Enum):
     """Stable explanation for one constness decision."""
 
     READONLY_DATA = "readonly_data"
-    INITIALIZER_STABLE_AT_READ = "initializer_stable_at_read"
     AGGRESSIVE_NO_DIRECT_WRITES = "aggressive_no_direct_writes"
     DANGEROUS_EXECUTABLE_READONLY_OVERRIDE = "dangerous_executable_readonly_override"
     NOT_READABLE = "not_readable"
     WRITABLE_MEMORY = "writable_memory"
-    DIRECT_WRITE_WITHOUT_STABLE_READ = "direct_write_without_stable_read"
+    DIRECT_WRITE = "direct_write"
     REACHING_WRITE = "reaching_write"
     EXECUTABLE_ITEM_REJECTED = "executable_item_rejected"
     UNSUPPORTED_ITEM_KIND = "unsupported_item_kind"
@@ -56,7 +55,6 @@ class GlobalConstEvidence:
     item_kind: GlobalItemKind
     has_direct_write: bool
     reaching_write: bool
-    initializer_stable_at_read: bool
     value: int | None
     value_is_pointer_like: bool = False
     # Tri-state answer to "is the loaded value USED as an address?".
@@ -123,7 +121,7 @@ def decide_global_item_const(
     if evidence.has_direct_write:
         return GlobalItemConstDecision(
             can_persist_const=False,
-            reason=GlobalConstReason.DIRECT_WRITE_WITHOUT_STABLE_READ,
+            reason=GlobalConstReason.DIRECT_WRITE,
         )
     if evidence.writable:
         return GlobalItemConstDecision(
@@ -241,14 +239,8 @@ def decide_global_const_read(
         return _reject(GlobalConstReason.NOT_READABLE)
     if evidence.reaching_write:
         return _reject(GlobalConstReason.REACHING_WRITE)
-    if evidence.initializer_stable_at_read:
-        return _inline(
-            evidence,
-            GlobalConstReason.INITIALIZER_STABLE_AT_READ,
-            rva_guard=rva_guard,
-        )
     if evidence.has_direct_write:
-        return _reject(GlobalConstReason.DIRECT_WRITE_WITHOUT_STABLE_READ)
+        return _reject(GlobalConstReason.DIRECT_WRITE)
 
     if evidence.writable:
         if (

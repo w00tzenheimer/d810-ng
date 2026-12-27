@@ -15,7 +15,6 @@ from d810.evaluator.hexrays_microcode.dynamic_state_write_backend import (
     recognize_carrier_xor_transition,
     recognize_constant_folded_state_write,
     recognize_derived_xor_dispatcher_model,
-    recognize_global_or_state_write_transition,
 )
 from d810.backends.hexrays.evidence.condition_chain_analysis import (
     _detect_state_var_stkoff,
@@ -72,7 +71,7 @@ def _build_transition(
         is_conditional=True,
         provenance_chain=[(int(handler.check_block), int(evidence.state_write_block))],
         provenance_kind=evidence.provenance,
-        provenance_ea=evidence.state_write_ea or evidence.or_insn_ea,
+        provenance_ea=evidence.state_write_ea,
     )
 
 
@@ -103,7 +102,7 @@ def recover_dynamic_state_write_transitions(
     state_var_stkoff: int | None,
     known_states: Iterable[int],
 ) -> TransitionResult:
-    'Add guarded transitions recovered from dynamic state-carrier writes.\n\n    The condition-chain walker can miss handlers that compute the next dispatcher state\n    through writable storage.  The Approov VM sample has this form:\n    ``global |= STATE; state_var = global``.  Since the previous global value\n    is not proven here, the recovered edge is marked conditional/advisory and\n    carries provenance back to the handler block rather than pretending to be\n    an unconditional state write.\n\n    Derived-XOR dispatchers use the same enrichment workflow but with a\n    different state space:\n\n    1. Recognize the dispatcher expression ``key = low8(carrier) ^ K``.\n    2. Derive the initial dispatcher state from the preheader carrier write.\n    3. Convert each handler-side ``carrier ^= C`` into\n       ``next_key = current_key ^ (C & 0xff)``.\n    4. Store those edges as ``StateTransition`` objects with\n       ``provenance_kind == "derived_xor_dispatch_key"``.\n\n    The emulated-dispatcher lowerer intentionally requires that provenance\n    before it emits redirects, and generic cleanup/FCP rules use the same\n    recognizer as an ownership signal.  Future dispatcher families should\n    follow this pattern: recover evidence into preanalysis first, tag the provenance,\n    then make lowering consume the tagged transitions instead of rewriting\n    pseudocode or teaching a generic rule to guess the derived state.\n'
+    'Add guarded transitions recovered from dynamic state-carrier writes.\n\n    The condition-chain walker can miss handlers that compute the next dispatcher state\n    with an MBA over constants.  The recovered edge is marked conditional and carries\n    provenance back to the handler block.  A state read from a global that code writes\n    (``global |= STATE; state_var = global``) is not recovered: the global keeps its\n    value between calls, so the next state is unknown.\n\n    Derived-XOR dispatchers use the same enrichment workflow but with a\n    different state space:\n\n    1. Recognize the dispatcher expression ``key = low8(carrier) ^ K``.\n    2. Derive the initial dispatcher state from the preheader carrier write.\n    3. Convert each handler-side ``carrier ^= C`` into\n       ``next_key = current_key ^ (C & 0xff)``.\n    4. Store those edges as ``StateTransition`` objects with\n       ``provenance_kind == "derived_xor_dispatch_key"``.\n\n    The emulated-dispatcher lowerer intentionally requires that provenance\n    before it emits redirects, and generic cleanup/FCP rules use the same\n    recognizer as an ownership signal.  Future dispatcher families should\n    follow this pattern: recover evidence into preanalysis first, tag the provenance,\n    then make lowering consume the tagged transitions instead of rewriting\n    pseudocode or teaching a generic rule to guess the derived state.\n'
 
     known_state_set = {int(value) & 0xFFFFFFFF for value in known_states}
     if not known_state_set or not transition_result.handlers:
@@ -172,25 +171,17 @@ def recover_dynamic_state_write_transitions(
             ):
                 continue
 
-            evidence = recognize_global_or_state_write_transition(
+            # Fold an MBA-over-constants next-state write
+            # (the bulk of OLLVM's unresolved next-states) via the KnownBits
+            # value domain. Only accepts a result that is a known state.
+            evidence = recognize_constant_folded_state_write(
                 mba=mba,
                 handler_serial=handler.check_block,
                 state_var_stkoff=int(state_var_stkoff),
                 state_var_lvar_idx=state_var_lvar_idx,
                 known_states=known_state_set,
+                cross_block_resolver=cross_block_resolver,
             )
-            if evidence is None:
-                # General fallback: fold an MBA-over-constants next-state write
-                # (the bulk of OLLVM's unresolved next-states) via the KnownBits
-                # value domain. Only accepts a result that is a known state.
-                evidence = recognize_constant_folded_state_write(
-                    mba=mba,
-                    handler_serial=handler.check_block,
-                    state_var_stkoff=int(state_var_stkoff),
-                    state_var_lvar_idx=state_var_lvar_idx,
-                    known_states=known_state_set,
-                    cross_block_resolver=cross_block_resolver,
-                )
             if evidence is None:
                 continue
             if evidence.target_state not in cloned_handlers:
@@ -221,9 +212,7 @@ def recover_dynamic_state_write_transitions(
                 int(state_value) & 0xFFFFFFFF,
                 int(handler.check_block),
                 int(evidence.target_state) & 0xFFFFFFFF,
-                evidence.provenance
-                if evidence.provenance != "global_or_state_write"
-                else f"global 0x{int(evidence.global_ea):X}",
+                evidence.provenance,
             )
 
     derived_model = recognize_derived_xor_dispatcher_model(

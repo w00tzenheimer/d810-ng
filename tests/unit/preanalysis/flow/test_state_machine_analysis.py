@@ -472,30 +472,8 @@ def test_cached_projection_re_evaluates_mixed_width_and_unresolved_destinations(
     assert projection_count == 2
 
 
-def test_cached_projection_preserves_global_fold_and_write_site_metadata() -> None:
+def test_cached_projection_preserves_write_site_metadata() -> None:
     state_stkoff = 0x364
-    global_cell = 0x180080000
-    global_write = InsnSnapshot(
-        opcode=1,
-        ea=0x180012000,
-        operands=(),
-        kind=InsnKind.MOV,
-        l=_mop_g(global_cell),
-        d=_mop_s(state_stkoff),
-    )
-    block = _block_with_insns(11, (), (), global_write)
-
-    out_stk, _out_reg = sma._transfer_snapshot_constant_block(
-        block,
-        {},
-        {},
-        state_stkoff,
-        foldable_global_reads={
-            global_write.ea: {global_cell: 0xCAFEBABE},
-        },
-    )
-    assert out_stk[state_stkoff] == 0xCAFEBABE
-
     first_write = InsnSnapshot(
         opcode=1,
         ea=0x180012010,

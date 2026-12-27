@@ -31,14 +31,6 @@ class ConditionChainWalkerProvider:
     # ``mba_t -> d810.ir.FlowGraph`` at the call boundary and reads
     # ``BlockSnapshot.succs`` directly, or (backend-internal) reads the live
     # block via ``mba.get_mblock``.
-    # Unconditional IDB scalar read ``(addr, size) -> int | None`` (loader-supplied
-    # ``.data`` / ``.bss`` initializer).  Distinct from the *gated* stable-global
-    # seam inside ``forward_eval_insn``: this returns the static initializer for
-    # ANY address; soundness is enforced by the reaching-defs caller
-    # (``global_init_fold``), not by a read-only / never-written gate.  Optional
-    # (``None`` -> initializer folding disabled) so existing provider/test
-    # fixtures construct unchanged.
-    fetch_idb_value: Optional[Callable[[int, int], Any]] = None
     # Live operand/opcode compatibility helpers.  Portable analyses must prefer
     # canonical Varnode / ValueRef evidence first; these optional fallbacks keep
     # live Hex-Rays-shaped operands owned by the registered backend provider.

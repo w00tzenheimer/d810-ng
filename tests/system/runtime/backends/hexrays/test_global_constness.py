@@ -166,7 +166,7 @@ def test_adapter_detects_direct_write_to_any_byte_in_item(
 
     assert evidence.has_direct_write is True
     assert decision.can_inline_read is False
-    assert decision.reason is GlobalConstReason.DIRECT_WRITE_WITHOUT_STABLE_READ
+    assert decision.reason is GlobalConstReason.DIRECT_WRITE
 
 
 def test_adapter_rejects_rebased_rva_value_as_pointer_like(
