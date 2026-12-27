@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import dataclasses
 import importlib
 import importlib.util
 from pathlib import Path
@@ -193,8 +192,12 @@ def test_production_wall_clock_exhaustion_matches_rlimit_exhaustion(
     (predicate_root_recovery.py:497), so an exhausted budget should produce
     ``z3.unknown`` either way, which compares ``False`` with no exception on
     both paths -- checked here rather than assumed.
+
+    A real deadline cannot be tested reliably: on a loaded host Z3's timer may
+    fire after the proof is done. The solver below therefore turns production's
+    deadline into one solver tick, which always runs out.
     """
-    pytest.importorskip("z3")
+    z3 = pytest.importorskip("z3")
     module = importlib.import_module(_MODULE)
     variable = module.Variable("input", 32)
     predicate = _partitioned_affine_predicate(variable)
@@ -206,27 +209,29 @@ def test_production_wall_clock_exhaustion_matches_rlimit_exhaustion(
         predicate, recovered, rlimit=1
     )
 
-    # Force the PRODUCTION (default, wall-clock) branch to a 1 ms deadline.
-    # This exact proof measured 46,800-93,200 ticks and 5.78-11.82 ms wall
-    # clock unbounded on this host (see the derivation comment above) --
-    # comfortably longer than 1 ms -- and any additional host contention
-    # only makes it slower, never faster, so forcing this branch to expire
-    # is not itself host-load-flaky in the direction that matters here.
-    tiny_timeout = dataclasses.replace(
-        module.FiniteZeroSetPredicateRule.CONSTRAINTS[-1], timeout_ms=1
-    )
-    monkeypatch.setattr(
-        module.FiniteZeroSetPredicateRule,
-        "CONSTRAINTS",
-        (*module.FiniteZeroSetPredicateRule.CONSTRAINTS[:-1], tiny_timeout),
-    )
+    deadlines: list[int] = []
+    outcomes: list[object] = []
+
+    class ExpiringSolver(z3.Solver):
+        def set(self, *args: object, **kwargs: object) -> None:
+            if "timeout" in kwargs:
+                deadlines.append(kwargs.pop("timeout"))
+                kwargs["rlimit"] = 1
+            super().set(*args, **kwargs)
+
+        def check(self, *assumptions: object) -> object:
+            outcomes.append(super().check(*assumptions))
+            return outcomes[-1]
+
+    monkeypatch.setattr(z3, "Solver", ExpiringSolver)
     wall_clock_exhausted = module.z3_proves_finite_zero_set_predicate(
         predicate, recovered
     )
 
     assert rlimit_exhausted is False
     assert wall_clock_exhausted is False
-    assert rlimit_exhausted == wall_clock_exhausted
+    assert deadlines == [module.FiniteZeroSetPredicateRule.CONSTRAINTS[-1].timeout_ms]
+    assert outcomes == [z3.unknown]
 
 
 def test_native_rule_uses_the_hosted_proposal_boundary_without_live_mutation() -> None:
