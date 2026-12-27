@@ -6,9 +6,8 @@ two rules of ``IndirectCallResolver``:
 * A call that Hex-Rays has not analysed yet has an unknown result.  Making its
   target direct must not declare that the call returns nothing.  In a tail
   transfer the callee's result is this function's result.
-* The initial value of a pointer that the program can change is only one
-  possible value, so a call through it must stay indirect.  A store of the same
-  value changes nothing.
+* A pointer that the program writes is not a constant, so a call through it must
+  stay indirect.  That holds even when the store repeats the initial value.
 """
 
 from __future__ import annotations
@@ -151,11 +150,10 @@ class TestIndirectCallKeepsResultAndUncertainty:
         print(f"--- {name}\n{text}")
         return text
 
-    @pytest.mark.parametrize("name", ["tail_through_fixed", "tail_through_restored"])
     def test_resolved_tail_transfer_returns_callee_result(
-        self, name, pointer_call_database, d810_state, pseudocode_to_string
+        self, pointer_call_database, d810_state, pseudocode_to_string
     ):
-        text = self._decompile(name, d810_state, pseudocode_to_string)
+        text = self._decompile("tail_through_fixed", d810_state, pseudocode_to_string)
         assert re.search(r"return read_counter\(\);", text), text
         assert str(HIGH_HALF) not in text, text
 
@@ -165,12 +163,15 @@ class TestIndirectCallKeepsResultAndUncertainty:
         text = self._decompile("call_through_fixed", d810_state, pseudocode_to_string)
         assert re.search(r"return read_counter\(\) \+ 7;", text), text
 
-    @pytest.mark.parametrize("name", ["tail_through_written", "call_through_written"])
+    @pytest.mark.parametrize(
+        "name",
+        ["tail_through_written", "call_through_written", "tail_through_restored"],
+    )
     def test_call_through_written_pointer_stays_indirect(
         self, name, pointer_call_database, d810_state, pseudocode_to_string
     ):
         text = self._decompile(name, d810_state, pseudocode_to_string)
-        assert re.search(r"return .*written_pointer\)?\(\)", text), text
+        assert re.search(r"return .*(?:written|restored)_pointer\)?\(\)", text), text
         assert "read_counter" not in text, text
         assert "read_other" not in text, text
 

@@ -54,8 +54,8 @@ from idaapi import BADADDR
 if TYPE_CHECKING:
     from ida_hexrays import mblock_t, minsn_t
 
-from d810.backends.hexrays.evidence.global_write_values import (
-    initial_value_survives_direct_writes,
+from d810.backends.hexrays.evidence.global_constness import (
+    capture_hexrays_global_const_evidence,
 )
 from d810.core import getLogger
 from d810.hexrays.utils.table_utils import (
@@ -89,17 +89,17 @@ MAX_SUB_OFFSET: int = 0x1000000
 
 
 def _read_stable_pointer(ea: int, size: int) -> Optional[int]:
-    """Read a call-table entry unless code can change it.
+    """Read a call-table entry unless code writes it.
 
-    The database holds the initial value.  When code may store something else,
-    that is only one of the values a call can see, so the target is unknown.
+    A global that anything writes is not a constant.  The database holds only
+    its initial value, so the target of the call is unknown.
     """
     value = read_global_value(ea, size)
     if value is None:
         return None
-    if not initial_value_survives_direct_writes(ea, size):
+    if capture_hexrays_global_const_evidence(ea, size).has_direct_write:
         logger.debug(
-            "IndirectCallResolver: code can change entry %#x; target unknown",
+            "IndirectCallResolver: code writes entry %#x; target unknown",
             ea,
         )
         return None
