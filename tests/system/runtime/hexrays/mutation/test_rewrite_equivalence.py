@@ -17,7 +17,10 @@ from d810.hexrays.mutation.rewrite_equivalence import (
     registers_spoiled_by_calls,
     result_registers,
 )
+from d810.ir.flowgraph import InsnKind
 from d810.testing.runner import _resolve_test_project_index
+from d810.transforms.graph_modification import RetargetOutputStore, ZeroStateWrite
+from tests.typed_patch_authority import compile_patch_plan
 
 FLATTENED = "test_function_ollvm_fla_bcf_sub"
 
@@ -67,7 +70,8 @@ class TestRewriteEquivalence:
     def test_a_removed_call_is_found(self, ida_database, configure_hexrays) -> None:
         mba = _microcode(FLATTENED, ida_hexrays.MMAT_GLBOPT1)
         graph = lift(mba)
-        assert compare_planned_rewrite(mba, graph, graph).accepted
+        unchanged = compile_patch_plan((), graph)
+        assert compare_planned_rewrite(mba, graph, graph, unchanged).accepted
         serial, block = next(
             (serial, block) for serial, block in graph.blocks.items()
             if any(item.is_call for item in block.insn_snapshots)
@@ -77,7 +81,28 @@ class TestRewriteEquivalence:
             graph,
             blocks={**graph.blocks, serial: replace(block, insn_snapshots=kept)},
         )
-        assert not compare_planned_rewrite(mba, graph, changed).accepted
+        assert not compare_planned_rewrite(mba, graph, changed, unchanged).accepted
+
+    def test_edits_of_single_instructions_are_compared(
+        self, ida_database, configure_hexrays,
+    ) -> None:
+        mba = _microcode(FLATTENED, ida_hexrays.MMAT_GLBOPT1)
+        graph = lift(mba)
+        serial, stored = next(
+            (serial, item) for serial, block in graph.blocks.items()
+            for item in block.insn_snapshots if item.kind is InsnKind.STORE
+        )
+        cleared = compile_patch_plan(
+            (ZeroStateWrite(block_serial=serial, insn_ea=stored.ea),), graph,
+        )
+        assert not compare_planned_rewrite(mba, graph, graph, cleared).accepted
+        unknown = compile_patch_plan((RetargetOutputStore(
+            block_serial=serial, host_ea=stored.ea, host_opcode=stored.opcode,
+            alias_token="%var_370", output_token="%var_30",
+        ),), graph)
+        assert "RetargetOutputStore" in compare_planned_rewrite(
+            mba, graph, graph, unknown,
+        ).reason
 
     def test_a_plan_that_fails_is_not_applied(
         self, ida_database, configure_hexrays, d810_state, monkeypatch,
@@ -85,7 +110,7 @@ class TestRewriteEquivalence:
         ea = idaapi.get_name_ea(idaapi.BADADDR, "abc_f6_xor_dispatch")
         compared: list[int] = []
 
-        def refuse(mba, original, planned) -> LockstepResult:
+        def refuse(mba, original, planned, plan) -> LockstepResult:
             compared.append(original.func_ea)
             return LockstepResult(False, "refused by the test")
 

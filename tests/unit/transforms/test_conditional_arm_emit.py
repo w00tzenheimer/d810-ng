@@ -52,8 +52,6 @@ from d810.transforms.graph_modification import (
     LowerConditionalStateTransition,
     RedirectBranch,
     RedirectGoto,
-    RetargetOutputStore,
-    ScalarizeLocalAliasAccess,
     SyntheticCounterBoundCondition,
     ZeroStateWrite,
 )
@@ -61,10 +59,8 @@ from d810.transforms.minimal_unflatten_emit import (
     ConditionalStateTransitionCandidate,
     _existing_redirect_keys,
     _loop_carrier_route_blocks,
-    build_local_alias_scalarizations,
     build_loop_carrier_guard_transitions,
     build_loop_carrier_latch_redirects,
-    build_output_store_retargets,
     build_conditional_arm_redirects,
     build_folded_loop_guard_transitions,
     build_shared_merge_conditional_redirects,
@@ -139,13 +135,13 @@ def _seam():
         _p.reset_providers_for_tests()
 
 
-def _mov_state(ea, const):
+def _mov_state(ea, const, stkoff=_STATE):
     return InsnSnapshot(
         opcode=_OP_MOV,
         ea=ea,
         operands=(),
         l=MopSnapshot(t=_T_NUM, size=4, value=const, kind=OperandKind.NUMBER),
-        d=MopSnapshot(t=_T_STK, size=4, stkoff=_STATE, kind=OperandKind.STACK),
+        d=MopSnapshot(t=_T_STK, size=4, stkoff=stkoff, kind=OperandKind.STACK),
         kind=InsnKind.MOV,
     )
 
@@ -1103,157 +1099,6 @@ def _ollvm_accumulator_fact(
     )
 
 
-def _ollvm_output_pointer_fact(
-    token: str = "%var_30",
-    *,
-    source_block: int = 1,
-    source_ea: int = 0x18000E7A9,
-) -> FactObservation:
-    return FactObservation(
-        fact_id=f"ollvm-output-pointer:{token}",
-        kind="OllvmValueFlowEvidence",
-        semantic_key=f"ollvm_carrier:ARG_OUTPUT_POINTER:{token}",
-        maturity="MMAT_GLBOPT1",
-        phase="pre_d810",
-        confidence=0.90,
-        source_block=source_block,
-        source_ea=source_ea,
-        block_fingerprint=f"blk[{source_block}].0:mov",
-        mop_signature=f"ollvm_carrier:ARG_OUTPUT_POINTER:{token}",
-        payload={
-            "role": "ARG_OUTPUT_POINTER",
-            "carrier_token": token,
-            "source_block": source_block,
-            "instruction_index": 0,
-            "instruction_ea": source_ea,
-            "instruction_dstr": f"mov rdx.8, {token}.8",
-        },
-        evidence=(f"mov rdx.8, {token}.8",),
-    )
-
-
-def _ollvm_masked_output_store_fact(
-    alias: str = "%var_370",
-    *,
-    source_block: int = 76,
-    source_ea: int = 0x18000FA83,
-) -> FactObservation:
-    return FactObservation(
-        fact_id=f"ollvm-output-store:{alias}",
-        kind="OllvmValueFlowEvidence",
-        semantic_key=f"ollvm_carrier:LOCAL_WORKING_STORE_CANDIDATE:{alias}",
-        maturity="MMAT_GLBOPT1",
-        phase="pre_d810",
-        confidence=0.78,
-        source_block=source_block,
-        source_ea=source_ea,
-        block_fingerprint=f"blk[{source_block}].2:store",
-        mop_signature=f"ollvm_carrier:LOCAL_WORKING_STORE_CANDIDATE:{alias}",
-        payload={
-            "role": "LOCAL_WORKING_STORE_CANDIDATE",
-            "carrier_token": alias,
-            "local_base_token": "%var_18",
-            "source_block": source_block,
-            "instruction_index": 2,
-            "instruction_ea": source_ea,
-            "instruction_dstr": (
-                "stx ((bnot([ds:%var_378].4) & #0x173063C1.4) | "
-                "([ds:%var_378].4 & #0xE8CF9C3E.4)), ds, "
-                f"[ds:{alias}.8].8"
-            ),
-            "store_kind": "masked_output_transform",
-        },
-        evidence=("masked output store",),
-    )
-
-
-def test_ollvm_output_store_retarget_matches_by_ea_when_fact_block_drifts() -> None:
-    live_block = 60
-    fact_block = 76
-    store_ea = 0x18000FA83
-    fg = FlowGraph(
-        blocks={
-            live_block: _b(
-                live_block,
-                (99,),
-                (40,),
-                (
-                    _stx_alias(
-                        store_ea,
-                        0x370,
-                        (
-                            "stx ((bnot([ds.2:%var_378.8].4) & #0x173063C1.4) | "
-                            "([ds.2:%var_378.8].4 & #0xE8CF9C3E.4)), ds.2, "
-                            "[ds.2:%var_370.8].8"
-                        ),
-                    ),
-                ),
-            ),
-            99: _stop(99, (live_block,)),
-        },
-        entry_serial=live_block,
-        func_ea=0x1000,
-    )
-    facts = _FactView(
-        (
-            _ollvm_output_pointer_fact("%var_30"),
-            _ollvm_masked_output_store_fact(
-                "%var_370",
-                source_block=fact_block,
-                source_ea=store_ea,
-            ),
-        )
-    )
-
-    mods = build_output_store_retargets(fg, facts)
-
-    assert len(mods) == 1
-    mod = mods[0]
-    assert isinstance(mod, RetargetOutputStore)
-    assert mod.block_serial == live_block
-    assert mod.host_ea == store_ea
-    assert mod.host_opcode == _OP_STX
-    assert mod.alias_token == "%var_370"
-    assert mod.output_token == "%var_30"
-    assert mod.host_text_sha1
-    assert mod.value_size == 4
-    assert mod.reason == "output_store_retarget"
-
-
-def test_ollvm_output_store_retarget_requires_output_pointer_fact() -> None:
-    store_ea = 0x18000FA83
-    fg = FlowGraph(
-        blocks={
-            60: _b(
-                60,
-                (99,),
-                (40,),
-                (
-                    _stx_alias(
-                        store_ea,
-                        0x370,
-                        (
-                            "stx ((bnot([ds.2:%var_378.8].4) & #0x173063C1.4) | "
-                            "([ds.2:%var_378.8].4 & #0xE8CF9C3E.4)), ds.2, "
-                            "[ds.2:%var_370.8].8"
-                        ),
-                    ),
-                ),
-            ),
-            99: _stop(99, (60,)),
-        },
-        entry_serial=60,
-        func_ea=0x1000,
-    )
-
-    mods = build_output_store_retargets(
-        fg,
-        _FactView((_ollvm_masked_output_store_fact("%var_370", source_ea=store_ea),)),
-    )
-
-    assert mods == []
-
-
 def test_ollvm_loop_index_evidence_marks_routed_predicate_block(_seam) -> None:
     """Raw OLLVM loop evidence is resolved by instruction EA, then routed."""
     fg = _shared_write_block_fg()
@@ -1278,7 +1123,7 @@ def test_ollvm_loop_index_evidence_marks_routed_predicate_block(_seam) -> None:
     assert routed == {10}
 
 
-def _ollvm_split_loop_guard_fg() -> FlowGraph:
+def _ollvm_split_loop_guard_fg(*pointer_writes: InsnSnapshot) -> FlowGraph:
     """OLLVM counted-loop guard split across producer and selector blocks.
 
     blk30 computes ``counter < 0x64`` and writes selector state 0xAA.  The
@@ -1288,7 +1133,7 @@ def _ollvm_split_loop_guard_fg() -> FlowGraph:
     return FlowGraph(
         blocks={
             0: _b(0, (1,), ()),
-            1: _b(1, (2,), (0,), (_mov_state(0x900, 0x10),)),
+            1: _b(1, (2,), (0,), (*pointer_writes, _mov_state(0x900, 0x10))),
             2: _b(2, (10, 30, 40, 50), (1, 13, 30, 40, 50)),
             30: _b(
                 30,
@@ -1316,8 +1161,18 @@ def _ollvm_split_loop_guard_fg() -> FlowGraph:
     )
 
 
-def test_ollvm_loop_index_evidence_lowers_producer_to_body_exit(_seam) -> None:
-    fg = _ollvm_split_loop_guard_fg()
+def _set_pointer(ea: int, pointer: int, local: int) -> InsnSnapshot:
+    return InsnSnapshot(
+        opcode=_OP_MOV, ea=ea, operands=(), kind=InsnKind.MOV,
+        l=MopSnapshot(
+            kind=OperandKind.ADDRESS, size=8,
+            sub_l=MopSnapshot(kind=OperandKind.STACK, stkoff=local, size=8),
+        ),
+        d=MopSnapshot(kind=OperandKind.STACK, stkoff=pointer, size=8),
+    )
+
+
+def _loop_guard_candidates(fg: FlowGraph) -> list[object]:
     disp = _disp({0x10: 30, 0xAA: 10, 0xBB: 40, 0xCC: 50}, exit_block=99)
     transitions = (
         StateWriteTransition(
@@ -1332,7 +1187,7 @@ def test_ollvm_loop_index_evidence_lowers_producer_to_body_exit(_seam) -> None:
         fg, disp, _STATE, dispatcher_entry_serial=2
     )
 
-    candidates = build_loop_carrier_guard_transitions(
+    return build_loop_carrier_guard_transitions(
         fg,
         disp,
         transitions,
@@ -1340,6 +1195,26 @@ def test_ollvm_loop_index_evidence_lowers_producer_to_body_exit(_seam) -> None:
         _FactView((_ollvm_loop_index_fact(source_block=30, source_ea=0x3000),)),
         dispatcher_entry_serial=2,
     )
+
+
+@pytest.mark.parametrize(
+    "pointer_writes",
+    [
+        (),
+        (_set_pointer(0x800, 0xA0, 0x420), _set_pointer(0x810, 0xA0, 0x500)),
+        (_set_pointer(0x800, 0xA0, 0x420), _mov_state(0x810, 1, stkoff=0xA4)),
+    ],
+    ids=["never set", "two locals", "partly overwritten"],
+)
+def test_ollvm_loop_guard_needs_one_variable_behind_the_pointer(
+    _seam, pointer_writes: tuple[InsnSnapshot, ...],
+) -> None:
+    assert _loop_guard_candidates(_ollvm_split_loop_guard_fg(*pointer_writes)) == []
+
+
+def test_ollvm_loop_index_evidence_lowers_producer_to_body_exit(_seam) -> None:
+    fg = _ollvm_split_loop_guard_fg(_set_pointer(0x800, 0xA0, 0x420))
+    candidates = _loop_guard_candidates(fg)
 
     assert len(candidates) == 1
     candidate = candidates[0]
@@ -1358,7 +1233,8 @@ def test_ollvm_loop_index_evidence_lowers_producer_to_body_exit(_seam) -> None:
     assert lowering.true_target_serial == 40
     assert lowering.false_target_serial == 50
     assert isinstance(lowering.condition_operand, SyntheticCounterBoundCondition)
-    assert lowering.condition_operand.counter_stkoff == 0xA0
+    # The variable behind the pointer, not the pointer slot 0xA0.
+    assert lowering.condition_operand.counter_stkoff == 0x420
     assert lowering.condition_operand.bound == 0x64
     assert lowering.condition_operand.signed is False
 
@@ -1694,87 +1570,6 @@ def test_ollvm_payload_latch_redirects_existing_body_route_to_predicate_producer
     assert zero.insn_ea == 0x3510
 
 
-def test_ollvm_local_alias_scalarization_preserves_loop_carriers() -> None:
-    fg = FlowGraph(
-        blocks={
-            5: _b(
-                5,
-                (34,),
-                (),
-                (
-                    _stx_alias(
-                        0x5000,
-                        0xC0,
-                        "stx ([ds.2:%var_378.8].4+#1.4), ds.2, %var_378.8",
-                    ),
-                ),
-            ),
-            34: _b(
-                34,
-                (2,),
-                (5,),
-                (
-                    _ldx_alias(
-                        0x34C3,
-                        0xB8,
-                        24,
-                        "ldx ds.2, %var_380.8, ecx.4",
-                    ),
-                    _ldx_alias(
-                        0x34D5,
-                        0xA0,
-                        16,
-                        "ldx ds.2, %var_398.8, edx.4",
-                    ),
-                    _stx_alias(
-                        0x34DF,
-                        0xA0,
-                        "stx ([ds.2:%var_398.8].4+#1.4), ds.2, %var_398.8",
-                    ),
-                    _stx_alias(
-                        0x350A,
-                        0xC0,
-                        (
-                            "stx ([ds.2:%var_378.8].4+"
-                            "(xds.4([ds.2:(%var_388.8+xdu.8(edx.4))].1)*ecx.4)), "
-                            "ds.2, %var_378.8"
-                        ),
-                    ),
-                    _ldx_alias(
-                        0x3510,
-                        0xB0,
-                        8,
-                        "ldx ds.2, %var_388.8, rax.8",
-                    ),
-                ),
-            ),
-        },
-        entry_serial=34,
-        func_ea=0x1000,
-    )
-    facts = _FactView(
-        (
-            _ollvm_accumulator_fact(),
-            _ollvm_loop_index_fact(source_block=134, source_ea=0x10BF4),
-            _ollvm_local_pointer_fact("%var_378", local_base="%var_18"),
-            _ollvm_local_pointer_fact("%var_380", local_base="%var_18"),
-            _ollvm_local_pointer_fact("%var_398", local_base="%var_18"),
-            _ollvm_local_pointer_fact("%var_388", local_base="%var_98"),
-        )
-    )
-
-    mods = build_local_alias_scalarizations(fg, facts)
-
-    aliases = {(m.alias_token, m.base_token) for m in mods}
-    assert ("%var_378", "%var_378") in aliases
-    assert ("%var_380", "%var_380") in aliases
-    assert ("%var_398", "%var_398") in aliases
-    assert ("%var_388", "%var_388") not in aliases
-    assert {m.block_serial for m in mods} == {34}
-    assert all(isinstance(m, ScalarizeLocalAliasAccess) for m in mods)
-    assert {m.value_size for m in mods} == {4}
-
-
 def test_ollvm_payload_detection_accepts_native_input_symbol_rendering() -> None:
     fg = FlowGraph(
         blocks={
@@ -1862,7 +1657,6 @@ def test_ollvm_payload_detection_accepts_native_input_symbol_rendering() -> None
         dispatcher_entry_serial=2,
         state_var_stkoff=_STATE,
     )
-    scalar_mods = build_local_alias_scalarizations(fg, facts)
 
     redirect = next(m for m in latch_mods if isinstance(m, RedirectGoto))
     zero = next(m for m in latch_mods if isinstance(m, ZeroStateWrite))
@@ -1873,16 +1667,6 @@ def test_ollvm_payload_detection_accepts_native_input_symbol_rendering() -> None
         108,
     )
     assert zero.insn_ea == 0xF08E
-    assert {
-        (m.block_serial, m.host_ea, m.alias_token)
-        for m in scalar_mods
-        if isinstance(m, ScalarizeLocalAliasAccess)
-    } == {
-        (34, 0xEFC3, "%var_380"),
-        (34, 0xEFD5, "%var_398"),
-        (34, 0xEFDF, "%var_398"),
-        (34, 0xEFF5, "%var_378"),
-    }
 
 
 def test_unconditional_handler_emits_no_arm_redirects(_seam) -> None:

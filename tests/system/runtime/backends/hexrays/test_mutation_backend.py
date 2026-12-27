@@ -134,7 +134,7 @@ def _accept_rewrite_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         patch_transaction, "compare_planned_rewrite",
-        lambda _mba, _original, _planned: LockstepResult(True),
+        lambda _mba, _original, _planned, _plan: LockstepResult(True),
     )
 
 

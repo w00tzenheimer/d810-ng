@@ -12,6 +12,9 @@ Both sides must perform the same instructions in the same order, except that
 No notion of a dispatcher or state variable is needed: removed flattening code
 is exactly the code whose results nothing depends on any more.
 
+A rewrite may also replace ``flag = a < b; ...; if (flag)`` by ``if (a < b)``.
+Both branches count as the same one if the operands have not changed in between.
+
 One difference in the result register is allowed.  A dispatcher often uses that
 register to compare the state, so a function that sets no result exits with an
 old state number there.  The register is ignored at an exit only if the original
@@ -24,7 +27,7 @@ from __future__ import annotations
 import re
 from collections import deque
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from d810.analyses.abstract_domains.operations import (
     BinaryOp,
@@ -44,7 +47,7 @@ from d810.ir.flowgraph import (
     MopSnapshot,
     OperandKind,
 )
-from d810.ir.semantics import ValueOpKind
+from d810.ir.semantics import PredicateKind, ValueOpKind
 
 __all__ = ["LockstepResult", "walk_rewrite_in_lockstep"]
 
@@ -106,6 +109,23 @@ class _Point:
     index: int
 
 
+@dataclass(frozen=True, slots=True)
+class _Condition:
+    """A comparison of two plain values, where a value is a variable or number."""
+
+    predicate: PredicateKind
+    left: tuple[str, int, int]
+    right: tuple[str, int, int]
+
+    @property
+    def reads(self) -> frozenset[Byte]:
+        return frozenset(
+            (space, start + index)
+            for space, start, size in (self.left, self.right) if space != "number"
+            for index in range(size)
+        )
+
+
 @dataclass(slots=True)
 class _State:
     original: _Point
@@ -118,6 +138,9 @@ class _State:
     compared: frozenset[Byte] = frozenset()
     # Whether a removed branch tested one of them.
     leftover: bool = False
+    # Results of comparisons that the original stored and whose operands still
+    # hold the compared values.
+    conditions: dict[Byte, _Condition] = field(default_factory=dict)
     # Cached values of the deciding bytes, and how many bytes there were.
     decisive: tuple[int, tuple[object, ...]] = (-1, ())
 
@@ -125,7 +148,7 @@ class _State:
         return _State(
             self.original, self.rewritten,
             dict(self.left), dict(self.right), set(self.different),
-            self.matched, self.compared, self.leftover,
+            self.matched, self.compared, self.leftover, dict(self.conditions),
         )
 
 
@@ -261,6 +284,39 @@ def _stack_address(operand: MopSnapshot | None, constants: Constants) -> int | N
     if not isinstance(first, tuple) or operand.size < POINTER_SIZE:
         return None
     return first[0] if found == [(first[0], i) for i in range(len(found))] else None
+
+
+def _plain_value(
+    operand: MopSnapshot | None, constants: Constants,
+) -> tuple[str, int, int] | None:
+    """Name the variable or number that ``operand`` reads, if it is only that.
+
+    A load through a pointer to a known local reads that local.
+    """
+
+    if operand is None or operand.size <= 0:
+        return None
+    if operand.kind is OperandKind.NUMBER and operand.value is not None:
+        return "number", _constant(operand, constants), operand.size
+    if operand.kind is OperandKind.REGISTER and operand.reg is not None:
+        return "reg", operand.reg, operand.size
+    if operand.kind is OperandKind.STACK and operand.stkoff is not None:
+        return "stack", operand.stkoff, operand.size
+    if operand.kind is OperandKind.SUBINSN and operand.sub_kind is InsnKind.LOAD:
+        address = _stack_address(operand.sub_r, constants)
+        if address is not None:
+            return "stack", address, operand.size
+    return None
+
+
+def _condition(insn: InsnSnapshot, constants: Constants) -> _Condition | None:
+    """Return the comparison that ``insn`` stores or branches on."""
+
+    left = _plain_value(insn.l, constants)
+    right = _plain_value(insn.r, constants)
+    if insn.predicate_kind is None or left is None or right is None:
+        return None
+    return _Condition(insn.predicate_kind, left, right)
 
 
 def _sign_extend(value: int, size: int) -> int:
@@ -560,6 +616,72 @@ class _Lockstep:
             # The variable changed; only the register still holds the value.
             state.compared &= self.results
 
+    def _track_condition(
+        self, state: _State, point: _Point, before: _Condition | None,
+    ) -> None:
+        """Forget comparisons that the original just made stale; note a new one.
+
+        ``before`` is the comparison of the instruction at ``point``, read before
+        the instruction ran.
+        """
+
+        insn, facts = self.original.insn(point), self.original.facts(point)
+        changed = facts.writes
+        if facts.calls or insn.kind is InsnKind.STORE:
+            address = (
+                None if facts.calls or insn.l is None
+                else _stack_address(insn.d, state.left)
+            )
+            changed |= (
+                self.reachable_by_pointer if address is None
+                else frozenset(
+                    ("stack", address + index) for index in range(insn.l.size)
+                )
+            )
+        for byte, condition in list(state.conditions.items()):
+            used = condition.reads | {byte}
+            if used & changed or (
+                facts.calls and any(self._spoils(item) for item in used)
+            ):
+                del state.conditions[byte]
+        if (
+            before is not None and insn.kind is InsnKind.SET
+            and len(facts.writes) == 1 and not facts.writes & before.reads
+        ):
+            state.conditions[next(iter(facts.writes))] = before
+
+    def _replaced_condition(
+        self, state: _State, left: _Point, right: _Point,
+    ) -> list[_State] | None:
+        """Take a branch that tests a stored comparison on the original side
+        and performs the same comparison itself on the rewritten side."""
+
+        own, other = self.original.insn(left), self.rewritten.insn(right)
+        if own.kind not in _CONDITIONAL or other.kind not in _CONDITIONAL:
+            return None
+        test = _condition(own, state.left)
+        if (
+            test is None or test.right != ("number", 0, 1) or test.left[2] != 1
+            or test.predicate not in (PredicateKind.EQ, PredicateKind.NE)
+        ):
+            return None
+        stored = state.conditions.get(test.left[:2])
+        if (
+            stored is None or stored != _condition(other, state.right)
+            or stored.reads & state.different
+        ):
+            return None
+        holds_if_taken = test.predicate is PredicateKind.NE
+        targets = dict(self.rewritten.arms(right))
+        following = []
+        for taken, target in self.original.arms(left):
+            item = state.copy()
+            item.original = _Point(target, 0)
+            item.rewritten = _Point(targets[taken is holds_if_taken], 0)
+            item.matched = True
+            following.append(item)
+        return following
+
     def _one_sided(self, state: _State, side: _Side, point: _Point) -> _Point | None:
         """Step over an instruction that only one side performs, if allowed."""
 
@@ -574,9 +696,11 @@ class _Lockstep:
             return None if target is None else _Point(target, 0)
         if facts.effect or not facts.writes:
             return None
+        compared = _condition(insn, constants)
         self._apply(side, point, constants)
         if side is self.original:
             self._track_result(state, point)
+            self._track_condition(state, point, compared)
         for byte in facts.writes:
             known = state.left.get(byte)
             if known is not None and known == state.right.get(byte):
@@ -629,8 +753,10 @@ class _Lockstep:
                 item.rewritten = _Point(other[label], 0)
                 following.append(item)
             return following
+        compared = _condition(insn, state.left)
         self._apply(self.original, left, state.left)
         self._track_result(state, left)
+        self._track_condition(state, left, compared)
         self._apply(self.rewritten, right, state.right)
         for byte in facts.writes:
             if depends and state.left.get(byte) is None:
@@ -674,6 +800,9 @@ class _Lockstep:
                         return following
                     state = following[0]
                     continue
+                replaced = self._replaced_condition(state, left, right)
+                if replaced is not None:
+                    return replaced
                 skip_original = self._appears_ahead(
                     state, self.original, left, wanted,
                 ) or not self._appears_ahead(state, self.rewritten, right, own)
@@ -825,6 +954,7 @@ def _covers(known: _State, state: _State) -> bool:
         state.different <= known.different
         and state.leftover >= known.leftover
         and state.compared >= known.compared
+        and known.conditions.items() <= state.conditions.items()
         and known.left.items() <= state.left.items()
         and known.right.items() <= state.right.items()
     )
@@ -838,4 +968,5 @@ def _join(states: list[_State]) -> _State:
         first.different |= state.different
         first.leftover &= state.leftover
         first.compared &= state.compared
+        first.conditions = dict(first.conditions.items() & state.conditions.items())
     return first

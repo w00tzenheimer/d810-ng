@@ -10,6 +10,7 @@ from d810.transforms.edit_simulator import (
     graph_modifications_to_simulated_edits,
     patch_plan_to_simulated_edits,
     project_cumulative_state,
+    project_instruction_edits,
     project_patch_plan,
     project_post_state,
     simulate_edits,
@@ -38,10 +39,13 @@ from d810.transforms.graph_modification import (
     EdgeRedirectViaPredSplit,
     InsertBlock,
     LowerConditionalStateTransition,
+    NopInstructions,
     PrivateTerminalSuffixGroup,
     RedirectGoto,
     RemoveEdge,
+    RetargetOutputStore,
     ScalarizeLocalAliasAccess,
+    ZeroStateWrite,
 )
 from d810.transforms.cfg_transaction import PlanBlockRef
 from d810.transforms.graph_modification import PreserveLivePredicateCondition
@@ -1987,3 +1991,60 @@ def test_3b3_corridor_projection_clones_exact_prefixes() -> None:
                 (1,) if index == 0 else (clones[index - 1],)
             )
         _assert_reciprocal_topology(projected)
+
+
+def _edited_graph() -> FlowGraph:
+    state = MopSnapshot(kind=OperandKind.STACK, stkoff=0x20, size=4)
+    return FlowGraph(
+        blocks={
+            0: BlockSnapshot(
+                serial=0, block_type=0, succs=(), preds=(), flags=0,
+                start_ea=0x1000, kind=BlockKind.ZERO_WAY,
+                insn_snapshots=tuple(
+                    InsnSnapshot(
+                        opcode=4, ea=ea, operands=(), kind=InsnKind.MOV,
+                        display_text=f"mov #{value}, state", d=state,
+                        l=MopSnapshot(kind=OperandKind.NUMBER, value=value, size=4),
+                    )
+                    for ea, value in ((0x1000, 7), (0x1004, 8), (0x1004, 9))
+                ),
+            ),
+        },
+        entry_serial=0, func_ea=0x1000,
+    )
+
+
+def _project_with_edits(modification: object) -> tuple[InsnSnapshot, ...]:
+    source = _edited_graph()
+    plan = compile_patch_plan((modification,), source)
+    projected = project_instruction_edits(project_post_state(source, plan), plan)
+    return projected.blocks[0].insn_snapshots
+
+
+def test_instruction_edits_clear_the_first_value_at_an_address() -> None:
+    found = _project_with_edits(ZeroStateWrite(block_serial=0, insn_ea=0x1004))
+    assert [item.l.value for item in found] == [7, 0, 9]
+    assert found[1].display_text != "mov #8, state"
+
+
+def test_instruction_edits_remove_an_instruction() -> None:
+    found = _project_with_edits(NopInstructions(block_serial=0, insn_eas=(0x1000,)))
+    assert [item.kind for item in found] == [InsnKind.NOP, InsnKind.MOV, InsnKind.MOV]
+
+
+@pytest.mark.parametrize(
+    "modification",
+    [
+        ZeroStateWrite(block_serial=0, insn_ea=0x2000),
+        RetargetOutputStore(
+            block_serial=0, host_ea=0x1000, host_opcode=4,
+            alias_token="%var_20", output_token="%var_30",
+        ),
+    ],
+    ids=["missing instruction", "unknown kind of edit"],
+)
+def test_instruction_edits_that_cannot_be_shown_are_reported(
+    modification: object,
+) -> None:
+    with pytest.raises(ValueError):
+        _project_with_edits(modification)

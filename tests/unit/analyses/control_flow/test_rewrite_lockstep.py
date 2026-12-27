@@ -62,6 +62,8 @@ def show(operand: MopSnapshot | None) -> str:
         return f"r{operand.reg}.{operand.size}"
     if operand.kind is OperandKind.BLOCK:
         return f"@{operand.block_ref}"
+    if operand.kind is OperandKind.SUBINSN:
+        return f"[ds:{show(operand.sub_r)}].{operand.size}"
     return ",".join(show(argument) for argument in operand.args)
 
 
@@ -403,3 +405,153 @@ def test_many_paths_keep_the_state_that_decides_the_next_step() -> None:
 
     result = walk_rewrite_in_lockstep(build(True), build(False))
     assert result.accepted, result.reason
+
+
+COUNT = var(0x40)
+FLAG = var(0x50, 1)
+POINTER = var(0x60, 8)
+
+
+def load(pointer: MopSnapshot, size: int = 4) -> MopSnapshot:
+    return MopSnapshot(
+        kind=OperandKind.SUBINSN, size=size, sub_kind=InsnKind.LOAD,
+        sub_l=reg(200, 2), sub_r=pointer,
+    )
+
+
+def point_to(local: MopSnapshot) -> InsnSnapshot:
+    address = MopSnapshot(kind=OperandKind.ADDRESS, size=8, sub_l=local)
+    return insn(InsnKind.MOV, address, dest=POINTER, name=f"mov &{show(local)}")
+
+
+def below(left: MopSnapshot, right: MopSnapshot) -> InsnSnapshot:
+    return insn(
+        InsnKind.SET, left, right, FLAG, name="setb",
+        predicate_kind=PredicateKind.ULT, compare_width=left.size,
+    )
+
+
+def jump_if_below(left: MopSnapshot, right: MopSnapshot, target: int) -> InsnSnapshot:
+    return insn(
+        InsnKind.COND_JUMP, left, right,
+        MopSnapshot(kind=OperandKind.BLOCK, block_ref=target), name="jb",
+        predicate_kind=PredicateKind.ULT, compare_width=left.size,
+        is_conditional_jump=True,
+    )
+
+
+def store(value: MopSnapshot, pointer: MopSnapshot) -> InsnSnapshot:
+    return insn(InsnKind.STORE, value, reg(200, 2), pointer)
+
+
+def choose(*before: InsnSnapshot, jump: InsnSnapshot) -> FlowGraph:
+    """Call ``small`` in block 2, the target of ``jump``, and ``big`` otherwise."""
+
+    return graph({
+        0: ([*before, jump], (1, 2)),
+        1: ([call("big")], (3,)),
+        2: ([call("small")], (3,)),
+        3: ([], ()),
+    })
+
+
+def stored(*before: InsnSnapshot) -> FlowGraph:
+    """Like ``choose``, but block 1, where the flag is clear, is the target."""
+
+    return graph({
+        0: ([*before, jump_if_equal(FLAG, 0, 1)], (2, 1)),
+        1: ([call("big")], (3,)),
+        2: ([call("small")], (3,)),
+        3: ([], ()),
+    })
+
+
+SETUP = (mov(ARGUMENT, COUNT), point_to(COUNT))
+IS_SMALL = below(COUNT, num(100))
+IS_SMALL_BEHIND_POINTER = below(load(POINTER), num(100))
+
+
+@pytest.mark.parametrize("test", [IS_SMALL, IS_SMALL_BEHIND_POINTER])
+def test_branch_may_replace_a_stored_comparison(test: InsnSnapshot) -> None:
+    original = stored(*SETUP, test, mov(num(7), STATE))
+    direct = choose(*SETUP, jump=jump_if_below(COUNT, num(100), 2))
+    result = walk_rewrite_in_lockstep(original, direct)
+    assert result.accepted, result.reason
+
+
+@pytest.mark.parametrize(
+    "jump",
+    [
+        jump_if_below(COUNT, num(101), 2),
+        jump_if_below(COUNT, num(100), 1),
+        jump_if_below(POINTER, num(100), 2),
+        jump_if_below(var(0x44), num(100), 2),
+        jump_if_equal(COUNT, 100, 2),
+    ],
+    ids=["other bound", "swapped", "pointer itself", "other variable", "other test"],
+)
+def test_branch_must_perform_the_stored_comparison(jump: InsnSnapshot) -> None:
+    original = stored(*SETUP, IS_SMALL_BEHIND_POINTER)
+    assert not walk_rewrite_in_lockstep(original, choose(*SETUP, jump=jump)).accepted
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        add(COUNT, num(1), COUNT),
+        store(num(5), POINTER),
+        store(num(5), ARGUMENT),
+        call("change", POINTER),
+        mov(var(0x104, 1), FLAG),
+    ],
+    ids=["variable", "through pointer", "through unknown pointer", "call", "flag"],
+)
+def test_stored_comparison_is_stale_after_a_change(change: InsnSnapshot) -> None:
+    original = stored(*SETUP, IS_SMALL, change)
+    direct = choose(*SETUP, change, jump=jump_if_below(COUNT, num(100), 2))
+    assert not walk_rewrite_in_lockstep(original, direct).accepted
+
+
+def test_stored_comparison_needs_the_same_variable_value() -> None:
+    original = stored(mov(ARGUMENT, COUNT), IS_SMALL)
+    kept = choose(mov(ARGUMENT, COUNT), jump=jump_if_below(COUNT, num(100), 2))
+    lost = choose(jump=jump_if_below(COUNT, num(100), 2))
+    assert walk_rewrite_in_lockstep(original, kept).accepted
+    assert not walk_rewrite_in_lockstep(original, lost).accepted
+
+
+@pytest.mark.parametrize("keeps_register", [True, False])
+def test_stored_comparison_of_a_register_and_a_call(keeps_register: bool) -> None:
+    register = reg(16, 4)
+    original = stored(below(register, num(100)), call("a"))
+    direct = choose(call("a"), jump=jump_if_below(register, num(100), 2))
+    result = walk_rewrite_in_lockstep(
+        original, direct,
+        spoiled_registers=RESULT if keeps_register else RESULT | {16},
+    )
+    assert result.accepted is keeps_register
+
+
+@pytest.mark.parametrize("variants", [1, 64], ids=["paths merged", "paths apart"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_stored_comparison_must_hold_on_every_path(
+    monkeypatch: pytest.MonkeyPatch, variants: int, changed: bool,
+) -> None:
+    monkeypatch.setattr(rewrite_lockstep, "MAX_PATH_VARIANTS", variants)
+    late = [add(COUNT, num(1), COUNT)] if changed else [call("other")]
+
+    def program(before: list[InsnSnapshot], *test: InsnSnapshot, first: int) -> FlowGraph:
+        return graph({
+            0: ([*before, jump_if_equal(ARGUMENT, 0, 2)], (1, 2)),
+            1: ([call("a")], (3,)),
+            2: (late, (3,)),
+            3: ([*test], (9 - first, first)),
+            4: ([call("big")], (6,)),
+            5: ([call("small")], (6,)),
+            6: ([], ()),
+        })
+
+    original = program([IS_SMALL], jump_if_equal(FLAG, 0, 4), first=4)
+    direct = program([], jump_if_below(COUNT, num(100), 5), first=5)
+    result = walk_rewrite_in_lockstep(original, direct)
+    assert result.accepted is not changed, result.reason

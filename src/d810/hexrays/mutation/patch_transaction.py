@@ -855,7 +855,9 @@ class HexRaysPatchTransactionParticipant:
                 f"entry={entry_reachability.reason}",
             )
         if self.plan.unflatten_proposal is not None:
-            comparison = compare_planned_rewrite(self.mba, snapshot, projection.graph)
+            comparison = compare_planned_rewrite(
+                self.mba, snapshot, projection.graph, self.plan,
+            )
             if not comparison.accepted and comparison.comparable:
                 # The accepted verdict is left out: it is not why this plan fails.
                 raise PatchTransactionPreflightRejected(

@@ -29,7 +29,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 import re
-import hashlib
 
 from d810.analyses.control_flow.branch_witness import (
     BranchWitnessAbstain,
@@ -197,9 +196,6 @@ from d810.analyses.control_flow.state_carrier import (
 )
 from d810.analyses.value_flow import (
     LOOP_PREDICATE_VALUE_FACT_TYPE,
-    OBSERVABLE_OUTPUT_FACT_TYPE,
-    POINTS_TO_FACT_TYPE,
-    SCALAR_REPLACEMENT_FACT_TYPE,
     SYMBOLIC_EXPRESSION_FACT_TYPE,
     project_value_flow_facts,
 )
@@ -254,8 +250,6 @@ from d810.transforms.graph_modification import (
     PreserveLivePredicateCondition,
     RedirectBranch,
     RedirectGoto,
-    RetargetOutputStore,
-    ScalarizeLocalAliasAccess,
     SyntheticCounterBoundCondition,
     SyntheticRegisterNonzeroCondition,
     SyntheticStackValueEqualsCondition,
@@ -457,8 +451,6 @@ __all__ = [
     "build_loop_guard_exit_redirects",
     "build_folded_loop_guard_lowerings",
     "build_folded_loop_guard_transitions",
-    "build_local_alias_scalarizations",
-    "build_output_store_retargets",
     "build_loop_carrier_latch_redirects",
     "build_loop_carrier_guard_lowerings",
     "build_loop_carrier_guard_transitions",
@@ -8996,6 +8988,7 @@ def _active_fact_observations(fact_view) -> tuple[object, ...]:
     return tuple(observations or ())
 
 
+_POINTER_SIZE = 8
 _LOCAL_TOKEN_RE = re.compile(r"%var_([0-9A-Fa-f]+)")
 
 
@@ -9051,67 +9044,6 @@ def _mop_references_alias_load(mop, alias_token: str) -> int:
             if size > 0:
                 return size
     return 0
-
-
-def _insn_references_alias(insn, alias_token: str) -> bool:
-    for operand in (
-        getattr(insn, "l", None),
-        getattr(insn, "r", None),
-        getattr(insn, "d", None),
-    ):
-        if _mop_stack_token(operand) == alias_token:
-            return True
-        refs = getattr(operand, "stack_refs", ()) or ()
-        for ref in refs:
-            if _stack_token_for_stkoff(ref) == alias_token:
-                return True
-    text = str(getattr(insn, "display_text", "") or "")
-    return alias_token in text
-
-
-def _alias_access_value_size(insn, alias_token: str) -> int:
-    kind = getattr(insn, "kind", None)
-    if str(getattr(kind, "value", kind)) == "load":
-        if _mop_stack_token(getattr(insn, "r", None)) == alias_token:
-            return _mop_size(getattr(insn, "d", None))
-    if str(getattr(kind, "value", kind)) == "store":
-        if _mop_stack_token(getattr(insn, "d", None)) == alias_token:
-            return _mop_size(getattr(insn, "l", None))
-    for operand in (
-        getattr(insn, "l", None),
-        getattr(insn, "r", None),
-        getattr(insn, "d", None),
-    ):
-        size = _mop_references_alias_load(operand, alias_token)
-        if size > 0:
-            return size
-    text = str(getattr(insn, "display_text", "") or "")
-    if alias_token not in text:
-        return 0
-    load_match = re.search(
-        r"\[ds[^\]:]*:\s*"
-        + re.escape(alias_token)
-        + r"(?:\.\d+)?(?:\{[^}]*\})?\]\.(\d+)",
-        text,
-    )
-    if load_match is not None:
-        return int(load_match.group(1), 10)
-    stripped = text.strip()
-    if stripped.startswith("ldx"):
-        dest_size = _mop_size(getattr(insn, "d", None))
-        if dest_size > 0:
-            return dest_size
-    if stripped.startswith("stx"):
-        source_size = _mop_size(getattr(insn, "l", None))
-        if source_size > 0:
-            return source_size
-    return 0
-
-
-def _instruction_text_digest(text: str) -> str | None:
-    if not text:
-        return None
-    return hashlib.sha1(text.encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
 def _value_flow_fact_observations(fact_view) -> tuple[object, ...]:
@@ -9245,69 +9177,7 @@ def _loop_predicate_tokens(fact_view) -> set[str]:
     )
 
 
-def _scalar_working_base_tokens(fact_view) -> set[str]:
-    bases: set[str] = set()
-    for fact in _facts_of_kind(fact_view, SCALAR_REPLACEMENT_FACT_TYPE):
-        if _fact_proof_family(fact) != "local_expression_storage_scalarization":
-            continue
-        details = _fact_details(fact)
-        overlap = _fact_payload(fact).get("storage_overlap_proof")
-        if not isinstance(overlap, dict):
-            overlap = {}
-        for key in ("multiply_add_base_token", "local_base_token"):
-            base = _canonical_local_token(details.get(key))
-            if base is not None:
-                bases.add(base)
-        base = _canonical_local_token(overlap.get("base_token"))
-        if base is not None:
-            bases.add(base)
-    return bases
-
-
-def _local_alias_scalarization_specs(fact_view) -> dict[str, str]:
-    """Return ``alias -> scalar base`` for local carrier scalarization.
-
-    The physical ``local_base_token`` groups aliases that point into the same
-    local working storage. For local-pointer facts whose physical base is also
-    a semantic-expression carrier base, the safe decompiler move is to scalarize the
-    memory-through-pointer access onto the alias token itself.  That preserves
-    the logical carriers (index, multiplier, accumulator) as distinct locals
-    instead of collapsing every access onto the shared physical base.
-    """
-    scalar_bases = _scalar_working_base_tokens(fact_view)
-    if not scalar_bases:
-        return {}
-    specs: dict[str, str] = {}
-    for fact in _facts_of_kind(fact_view, SCALAR_REPLACEMENT_FACT_TYPE):
-        proof_family = _fact_proof_family(fact)
-        if proof_family not in {
-            "local_pointer_storage_scalarization",
-            "local_expression_storage_scalarization",
-        }:
-            continue
-        details = _fact_details(fact)
-        alias = _fact_storage_token(fact)
-        if alias is None:
-            continue
-        base = _canonical_local_token(
-            details.get("local_base_token") or details.get("multiply_add_base_token")
-        )
-        if base in scalar_bases:
-            specs.setdefault(alias, alias)
-    return specs
-
-
-def _is_local_alias_setup_move(insn, alias_specs: dict[str, str]) -> bool:
-    text = str(getattr(insn, "display_text", "") or "")
-    if "&(" not in text:
-        return False
-    dest = _mop_stack_token(getattr(insn, "d", None))
-    if dest in alias_specs:
-        return True
-    return any(alias in text for alias in alias_specs)
-
-
-def _payload_alias_scalarization_blocks(flow_graph, fact_view) -> set[int]:
+def _loop_payload_blocks(flow_graph, fact_view) -> set[int]:
     expression_tokens = _semantic_expression_tokens(fact_view)
     loop_tokens = _loop_predicate_tokens(fact_view)
     if not expression_tokens or not loop_tokens:
@@ -9329,219 +9199,6 @@ def _payload_alias_scalarization_blocks(flow_graph, fact_view) -> set[int]:
             continue
         payload_blocks.add(int(serial))
     return payload_blocks
-
-
-def _is_loop_predicate_init(insn, alias_token: str, loop_tokens: set[str]) -> bool:
-    if alias_token not in loop_tokens:
-        return False
-    text = str(getattr(insn, "display_text", "") or "").strip()
-    if not text.startswith("stx"):
-        return False
-    if "#0" not in text:
-        return False
-    return _insn_references_alias(insn, alias_token)
-
-
-def build_local_alias_scalarizations(flow_graph, fact_view) -> list[object]:
-    """Emit scalarization steps for fact-backed local carrier aliases."""
-    alias_specs = _local_alias_scalarization_specs(fact_view)
-    if not alias_specs:
-        return []
-    payload_blocks = _payload_alias_scalarization_blocks(flow_graph, fact_view)
-    loop_tokens = _loop_predicate_tokens(fact_view)
-
-    grouped: dict[tuple[int, int, int], list[tuple[str, int, str]]] = {}
-    for serial in flow_graph.blocks:
-        block = flow_graph.get_block(serial)
-        if block is None:
-            continue
-        for insn in getattr(block, "insn_snapshots", ()) or ():
-            if _is_local_alias_setup_move(insn, alias_specs):
-                continue
-            try:
-                host_ea = int(getattr(insn, "ea", 0) or 0)
-                host_opcode = int(getattr(insn, "opcode", 0) or 0)
-            except (TypeError, ValueError):
-                continue
-            if host_ea == 0:
-                continue
-            for alias, base in sorted(alias_specs.items()):
-                if not _insn_references_alias(insn, alias):
-                    continue
-                if int(serial) not in payload_blocks and not _is_loop_predicate_init(
-                    insn,
-                    alias,
-                    loop_tokens,
-                ):
-                    continue
-                value_size = _alias_access_value_size(insn, alias)
-                if value_size <= 0:
-                    continue
-                grouped.setdefault((int(serial), host_ea, host_opcode), []).append(
-                    (alias, int(value_size), base)
-                )
-
-    mods: list[object] = []
-    emitted: set[tuple[int, int, int, str]] = set()
-    for (serial, host_ea, host_opcode), alias_entries in sorted(grouped.items()):
-        block = flow_graph.get_block(serial)
-        insn = None
-        if block is not None:
-            for candidate in getattr(block, "insn_snapshots", ()) or ():
-                if (
-                    _int_or_none(getattr(candidate, "ea", None)) == host_ea
-                    and _int_or_none(getattr(candidate, "opcode", None)) == host_opcode
-                ):
-                    insn = candidate
-                    break
-        text = str(getattr(insn, "display_text", "") or "") if insn is not None else ""
-        text_sha1 = _instruction_text_digest(text) if len(alias_entries) == 1 else None
-        for alias, value_size, base in alias_entries:
-            key = (serial, host_ea, host_opcode, alias)
-            if key in emitted:
-                continue
-            emitted.add(key)
-            mods.append(
-                ScalarizeLocalAliasAccess(
-                    block_serial=serial,
-                    host_ea=host_ea,
-                    host_opcode=host_opcode,
-                    alias_token=alias,
-                    base_token=base,
-                    host_text_sha1=text_sha1,
-                    value_size=value_size,
-                    reason="local_alias_scalarization",
-                )
-            )
-    if mods and logger.info_on:
-        aliases = ",".join(sorted({m.alias_token for m in mods}))
-        logger.info(
-            "unflat minimal unflatten: local alias scalarizations=%d aliases=%s",
-            len(mods),
-            aliases,
-        )
-    return mods
-
-
-def _omit_unreachable_local_alias_scalarizations(
-    modifications: list[object],
-    reachable_serials: frozenset[int],
-) -> list[object]:
-    """Retain scalarization proposals only for projected-live owners.
-
-    Scalarization has no control-flow effect. Its owner must nevertheless be
-    live in the exact CFG produced by the other proposed edits, because the
-    transaction binds it as a source effect-site receipt. A dead owner is a
-    producer abstention, not an authority exception.
-    """
-
-    return [
-        modification
-        for modification in modifications
-        if not isinstance(modification, ScalarizeLocalAliasAccess)
-        or int(modification.block_serial) in reachable_serials
-    ]
-
-
-def _local_token_sort_key(token: str) -> tuple[int, str]:
-    match = _LOCAL_TOKEN_RE.search(str(token))
-    if match is None:
-        return (1 << 62, str(token))
-    try:
-        return (int(match.group(1), 16), str(token))
-    except ValueError:
-        return (1 << 62, str(token))
-
-
-def _output_pointer_tokens(fact_view) -> set[str]:
-    return _fact_tokens_by_kind_and_proof(
-        fact_view,
-        POINTS_TO_FACT_TYPE,
-        frozenset({"argument_output_pointer_identity"}),
-    )
-
-
-def _output_store_candidates(fact_view) -> tuple[tuple[int, str], ...]:
-    candidates: set[tuple[int, str]] = set()
-    for fact in _facts_of_kind(fact_view, OBSERVABLE_OUTPUT_FACT_TYPE):
-        payload = _fact_payload(fact)
-        if payload.get("observable_effect") != "output_store":
-            continue
-        if _fact_proof_family(fact) != "observable_output_store_carrier":
-            continue
-        alias = _fact_storage_token(fact)
-        if alias is None:
-            continue
-        ea = _fact_source_ea(fact)
-        if ea is None:
-            continue
-        candidates.add((int(ea), alias))
-    return tuple(sorted(candidates))
-
-
-def build_output_store_retargets(flow_graph, fact_view) -> list[object]:
-    """Retarget fact-backed terminal stores to the observed output pointer."""
-    output_tokens = sorted(
-        _output_pointer_tokens(fact_view),
-        key=_local_token_sort_key,
-    )
-    if not output_tokens:
-        return []
-    output_token = output_tokens[0]
-    candidates = _output_store_candidates(fact_view)
-    if not candidates:
-        return []
-    emitted: set[tuple[int, int, str, str]] = set()
-    mods: list[object] = []
-    for host_ea, alias in candidates:
-        if alias == output_token:
-            continue
-        for serial in sorted(_blocks_containing_ea(flow_graph, host_ea)):
-            block = flow_graph.get_block(serial)
-            if block is None:
-                continue
-            for insn in getattr(block, "insn_snapshots", ()) or ():
-                if _int_or_none(getattr(insn, "ea", None)) != int(host_ea):
-                    continue
-                text = str(getattr(insn, "display_text", "") or "")
-                if alias not in text or output_token in text:
-                    continue
-                if not any(
-                    marker in text
-                    for marker in (
-                        "#0x173063C1",
-                        "#0xCD536960",
-                        "#0x259CF55E",
-                    )
-                ):
-                    continue
-                host_opcode = _int_or_none(getattr(insn, "opcode", None))
-                if host_opcode is None:
-                    continue
-                source_size = _mop_size(getattr(insn, "l", None))
-                key = (int(serial), int(host_ea), alias, output_token)
-                if key in emitted:
-                    continue
-                emitted.add(key)
-                mods.append(
-                    RetargetOutputStore(
-                        block_serial=int(serial),
-                        host_ea=int(host_ea),
-                        host_opcode=int(host_opcode),
-                        alias_token=alias,
-                        output_token=output_token,
-                        host_text_sha1=_instruction_text_digest(text),
-                        value_size=source_size or None,
-                        reason="output_store_retarget",
-                    )
-                )
-    if mods and logger.info_on:
-        logger.info(
-            "unflat minimal unflatten: output store retargets=%d output=%s",
-            len(mods),
-            output_token,
-        )
-    return mods
 
 
 def _loop_carrier_route_blocks(
@@ -9592,21 +9249,20 @@ def _loop_carrier_route_blocks(
     return routed
 
 
-def _parse_counter_bound_from_fact(fact) -> tuple[int, int, int] | None:
-    """Extract ``(fallback_token_value, counter_size, bound)`` from evidence text."""
+def _parse_counter_bound_from_fact(fact) -> tuple[int, int] | None:
+    """Extract ``(counter_size, bound)`` from evidence text.
+
+    The text compares the value behind a pointer, ``[ds:%var_398.8].4, #0x64``.
+    """
     text = _fact_instruction_text(fact)
     match = re.search(
-        r"\[ds(?:\.\d+)?:%var_([0-9A-Fa-f]+)(?:\.8)?\]\.(\d+)"
+        r"\[ds(?:\.\d+)?:%var_[0-9A-Fa-f]+(?:\.8)?\]\.(\d+)"
         r"\s*,\s*#0x([0-9A-Fa-f]+)",
         text,
     )
     if match is None:
         return None
-    return (
-        int(match.group(1), 16),
-        int(match.group(2), 10),
-        int(match.group(3), 16),
-    )
+    return int(match.group(1), 10), int(match.group(2), 16)
 
 
 def _mop_stack_refs(mop) -> set[int]:
@@ -9674,14 +9330,10 @@ def _insn_stack_refs_for_display_alias(insn, alias_token: str) -> set[int]:
     return refs
 
 
-def _resolve_counter_stkoff(
-    flow_graph,
-    fact,
-    alias_token: str | None,
-    fallback_stkoff: int,
-) -> int:
+def _pointer_stkoff(flow_graph, fact, alias_token: str | None) -> int | None:
+    """Return the slot of the pointer that the loop condition reads through."""
     if alias_token is None:
-        return int(fallback_stkoff)
+        return None
     evidence_ea = _fact_source_ea(fact)
     candidate_refs: set[int] = set()
     for serial in _source_blocks_for_evidence(flow_graph, fact):
@@ -9696,9 +9348,45 @@ def _resolve_counter_stkoff(
             if alias_token not in text:
                 continue
             candidate_refs.update(_insn_stack_refs_for_display_alias(insn, alias_token))
-    if len(candidate_refs) == 1:
-        return next(iter(candidate_refs))
-    return int(fallback_stkoff)
+    return next(iter(candidate_refs)) if len(candidate_refs) == 1 else None
+
+
+def _pointed_local_stkoff(flow_graph, pointer_stkoff: int) -> int | None:
+    """Return the only local whose address the pointer slot ever receives.
+
+    The loop condition compares the variable behind the pointer, so the lowered
+    branch must read that variable and not the slot that holds its address.
+    """
+    slot = range(pointer_stkoff, pointer_stkoff + _POINTER_SIZE)
+    targets: set[int | None] = set()
+    for block in flow_graph.blocks.values():
+        for insn in block.insn_snapshots:
+            dest = insn.d
+            if (
+                dest is None
+                or dest.kind is not OperandKind.STACK
+                or dest.stkoff is None
+                or insn.kind is InsnKind.STORE
+                or dest.stkoff >= slot.stop
+                or dest.stkoff + max(1, dest.size) <= slot.start
+            ):
+                continue
+            source = insn.l
+            local = (
+                source.sub_l
+                if insn.kind is InsnKind.MOV
+                and dest.stkoff == slot.start
+                and dest.size == _POINTER_SIZE
+                and source is not None
+                and source.kind is OperandKind.ADDRESS
+                else None
+            )
+            targets.add(
+                local.stkoff
+                if local is not None and local.kind is OperandKind.STACK
+                else None
+            )
+    return next(iter(targets)) if len(targets) == 1 else None
 
 
 def _loop_predicate_value_facts(fact_view) -> tuple[object, ...]:
@@ -9802,7 +9490,7 @@ def build_loop_carrier_latch_redirects(
     if fact_view is None:
         return [], set()
     disp = int(dispatcher_entry_serial)
-    payload_blocks = _payload_alias_scalarization_blocks(flow_graph, fact_view)
+    payload_blocks = _loop_payload_blocks(flow_graph, fact_view)
     if not payload_blocks:
         return [], set()
 
@@ -9933,14 +9621,15 @@ def build_loop_carrier_guard_transitions(
         parsed = _parse_counter_bound_from_fact(fact)
         if parsed is None:
             continue
-        counter_stkoff, counter_size, bound = parsed
-        counter_alias = _fact_storage_token(fact)
-        counter_stkoff = _resolve_counter_stkoff(
-            flow_graph,
-            fact,
-            counter_alias,
-            int(counter_stkoff),
+        counter_size, bound = parsed
+        pointer_stkoff = _pointer_stkoff(
+            flow_graph, fact, _fact_storage_token(fact)
         )
+        if pointer_stkoff is None:
+            continue
+        counter_stkoff = _pointed_local_stkoff(flow_graph, pointer_stkoff)
+        if counter_stkoff is None:
+            continue
         evidence_blocks = _source_blocks_for_evidence(flow_graph, fact)
         if not evidence_blocks:
             continue
@@ -17443,36 +17132,6 @@ def emit_minimal_unflatten(
         mods = list(mods) + arm_mods
     if guard_lowerings:
         mods = list(mods) + guard_lowerings
-    output_store_retargets = build_output_store_retargets(
-        flow_graph,
-        fact_view,
-    )
-    if guard_suppressed:
-        output_store_retargets = [
-            m
-            for m in output_store_retargets
-            if not (
-                isinstance(m, RetargetOutputStore)
-                and int(m.block_serial) in guard_suppressed
-            )
-        ]
-    if output_store_retargets:
-        mods = list(mods) + output_store_retargets
-    alias_scalarizations = build_local_alias_scalarizations(
-        flow_graph,
-        fact_view,
-    )
-    if guard_suppressed:
-        alias_scalarizations = [
-            m
-            for m in alias_scalarizations
-            if not (
-                isinstance(m, ScalarizeLocalAliasAccess)
-                and int(m.block_serial) in guard_suppressed
-            )
-        ]
-    if alias_scalarizations:
-        mods = list(mods) + alias_scalarizations
     if logger.info_on:
         n_cond = sum(1 for h in handler_transitions if h.is_conditional)
         logger.info(
@@ -17753,20 +17412,15 @@ def emit_minimal_unflatten(
     # occur after the complete redirect set exists but before a typed proposal
     # can be minted.  Keep the values structural; do not render raw evidence.
     try:
-        projected_alias_graph = project_modifications(tuple(mods))
+        project_modifications(tuple(mods))
     except (TypeError, ValueError) as exc:
         if logger.info_on:
             logger.info(
-                "UNFLAT_PREPROPOSAL_ABSTAIN stage=project_alias "
+                "UNFLAT_PREPROPOSAL_ABSTAIN stage=project "
                 "mods=%d reason=%s",
                 len(mods), type(exc).__name__,
             )
         return compile_with_dispatcher_coverage(())
-    projected_reachable_serials = _flow_graph_reachable_serials(projected_alias_graph)
-    mods = _omit_unreachable_local_alias_scalarizations(
-        list(mods),
-        projected_reachable_serials,
-    )
     pre_normalization_arm_mods = tuple(arm_mods)
     mods = _normalize_degenerate_branch_redirects(flow_graph, list(mods))
     correlated_arm_forecasts = _correlate_surviving_conditional_arm_forecasts(

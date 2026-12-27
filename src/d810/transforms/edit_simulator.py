@@ -65,6 +65,7 @@ from d810.transforms.plan import (
     PatchEdgeSplitTrampoline,
     PatchInsertBlock,
     PatchLowerConditionalStateTransition,
+    PatchNopInstructions,
     PatchPlan,
     PatchPrivateTerminalSuffix,
     PatchPrivateTerminalSuffixGroup,
@@ -73,6 +74,7 @@ from d810.transforms.plan import (
     PatchRemoveEdge,
     PatchReorderBlocks,
     PatchScalarizeLocalAliasAccess,
+    PatchZeroStateWrite,
 )
 from d810.transforms.graph_modification import (
     PreserveLivePredicateCondition,
@@ -1049,6 +1051,79 @@ def project_post_state(pre_cfg: FlowGraph, patch_plan: PatchPlan) -> FlowGraph:
             "projected_from_patch_plan": True,
         },
     )
+
+
+# Steps that ``project_post_state`` describes completely.
+_PROJECTED_STEPS = frozenset({
+    PatchCanonicalizeJumpTableCaseOverlap,
+    PatchCloneConditionalAsGoto,
+    PatchCloneConditionalAsGotoFromBranchArm,
+    PatchConditionalRedirect,
+    PatchConvertToGoto,
+    PatchDuplicateBlock,
+    PatchEdgeSplitCorridor,
+    PatchEdgeSplitTrampoline,
+    PatchExitPathLoweringGroup,
+    PatchInsertBlock,
+    PatchLowerConditionalStateTransition,
+    PatchPrivateTerminalSuffix,
+    PatchPrivateTerminalSuffixGroup,
+    PatchRedirectBranch,
+    PatchRedirectGoto,
+    PatchRemoveEdge,
+    PatchReorderBlocks,
+})
+
+
+def project_instruction_edits(projected: FlowGraph, patch_plan: PatchPlan) -> FlowGraph:
+    """Apply the plan's edits of single instructions to its projected graph.
+
+    ``project_post_state`` follows the control flow and leaves these edits out.
+
+    Raises:
+        ValueError: if the plan changes code in a way that the graph cannot show.
+    """
+
+    source_coordinates = dict(patch_plan.source_coordinates)
+    _plan_serials, stop_before, stop_after = _simulation_serials(patch_plan)
+    copied = {source_coordinates.get(item.template_block) for item in patch_plan.new_blocks}
+    blocks = dict(projected.blocks)
+    for step in patch_plan.steps:
+        if type(step) in _PROJECTED_STEPS:
+            continue
+        if type(step) not in (PatchNopInstructions, PatchZeroStateWrite):
+            raise ValueError(f"{type(step).__name__} is not part of the projection")
+        serial = source_coordinates.get(step.block_serial)
+        if serial in copied:
+            raise ValueError(f"block {serial} is both edited and copied")
+        block = blocks.get(stop_after if serial == stop_before else serial)
+        if block is None:
+            raise ValueError("an edited block is missing from the projection")
+        instructions = list(block.insn_snapshots)
+        eas = step.insn_eas if type(step) is PatchNopInstructions else (step.insn_ea,)
+        for ea in eas:
+            # Like the backend, change the first instruction at this address.
+            index = next(
+                (i for i, item in enumerate(instructions) if item.ea == ea), None,
+            )
+            if index is None:
+                raise ValueError(f"no instruction at {ea:#x} in block {serial}")
+            old = instructions[index]
+            if type(step) is PatchNopInstructions:
+                instructions[index] = InsnSnapshot(
+                    opcode=_PORTABLE_SYNTHETIC_OPCODE, ea=old.ea, operands=(),
+                    kind=InsnKind.NOP, display_text="nop",
+                )
+            elif old.l is None:
+                raise ValueError(f"no value to clear at {ea:#x} in block {serial}")
+            else:
+                instructions[index] = replace(
+                    old,
+                    l=MopSnapshot(kind=OperandKind.NUMBER, size=old.l.size, value=0),
+                    display_text=f"{old.display_text} with source 0",
+                )
+        blocks[block.serial] = replace(block, insn_snapshots=tuple(instructions))
+    return replace(projected, blocks=blocks)
 
 
 def project_patch_plan(

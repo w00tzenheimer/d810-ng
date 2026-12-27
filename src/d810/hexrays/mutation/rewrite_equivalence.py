@@ -10,7 +10,10 @@ from d810.analyses.control_flow.rewrite_lockstep import (
     LockstepResult,
     walk_rewrite_in_lockstep,
 )
-from d810.ir.flowgraph import FlowGraph
+from d810.ir.flowgraph import FlowGraph, InsnKind
+from d810.ir.semantics import CallKind
+from d810.transforms.edit_simulator import project_instruction_edits
+from d810.transforms.plan import PatchNopInstructions, PatchPlan
 
 __all__ = [
     "compare_planned_rewrite",
@@ -78,14 +81,44 @@ def registers_spoiled_by_calls(mba: ida_hexrays.mba_t) -> frozenset[int] | None:
     return frozenset(visitor.registers) if visitor.complete else None
 
 
+def _removes_indirect_transfer(original: FlowGraph, plan: PatchPlan) -> bool:
+    """Whether ``plan`` drops an indirect jump, which may be shown as a call.
+
+    The original graph then has no edge to the code behind that jump.
+    """
+
+    removed = {
+        ea for step in plan.steps if type(step) is PatchNopInstructions
+        for ea in step.insn_eas
+    }
+    return any(
+        item.ea in removed and (
+            item.call_kind is CallKind.INDIRECT or item.kind is InsnKind.INDIRECT_JUMP
+        )
+        for block in original.blocks.values() for item in block.insn_snapshots
+    )
+
+
 def compare_planned_rewrite(
     mba: ida_hexrays.mba_t, original: FlowGraph, planned: FlowGraph,
+    plan: PatchPlan,
 ) -> LockstepResult:
-    """Return whether ``planned`` behaves like ``original``, captured from ``mba``."""
+    """Return whether ``plan`` keeps the behavior of ``original``.
+
+    ``original`` was captured from ``mba``; ``planned`` is its projection.
+    """
 
     results = result_registers()
     if not results:
         return LockstepResult(False, "the function result register is unknown")
+    if _removes_indirect_transfer(original, plan):
+        return LockstepResult(
+            False, "the plan replaces an indirect jump", comparable=False,
+        )
+    try:
+        planned = project_instruction_edits(planned, plan)
+    except ValueError as error:
+        return LockstepResult(False, str(error))
     return walk_rewrite_in_lockstep(
         original, planned, result_registers=results,
         spoiled_registers=registers_spoiled_by_calls(mba),
