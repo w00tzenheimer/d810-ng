@@ -1,0 +1,27 @@
+# rules/no-direct-instruction-removal.yml
+# mblock_t.remove_from_block() makes Python the owner of the instruction but
+# leaves SWIG's runtime capsule one reference short. After enough removals IDA's
+# class records are deleted and Python crashes. remove_instruction() adds the
+# missing reference.
+
+id: no-direct-instruction-removal
+language: python
+severity: error
+
+files:
+  - "src/d810/**/*.py"
+
+message: |
+  Call remove_instruction(block, instruction) from
+  d810.hexrays.mutation.cfg_mutations instead of
+  block.remove_from_block(instruction).
+
+rule:
+  pattern: $BLOCK.remove_from_block($$$)
+  not:
+    inside:
+      kind: function_definition
+      stopBy: end
+      has:
+        field: name
+        regex: ^remove_instruction$

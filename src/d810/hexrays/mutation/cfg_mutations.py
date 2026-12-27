@@ -7,6 +7,9 @@ as part of the CFG Pass Pipeline refactor (Phase 1).
 
 from __future__ import annotations
 
+import ctypes
+import sys
+
 import ida_hexrays
 import ida_pro
 import idaapi
@@ -41,6 +44,47 @@ MBL_KEEP = 0x10000
 CPBLK_FAST = 0x0000
 CPBLK_MINREF = 0x0001
 CPBLK_OPTJMP = 0x0002
+
+
+def _swig_runtime_capsule() -> object | None:
+    """Return the capsule that the IDA modules share, if this build has one."""
+    for name, module in tuple(sys.modules.items()):
+        if name.startswith("swig_runtime_data"):
+            for attribute, value in vars(module).items():
+                if attribute.startswith("type_pointer_capsuleidaapi"):
+                    return value
+    return None
+
+
+def remove_instruction(
+    block: "ida_hexrays.mblock_t", instruction: "ida_hexrays.minsn_t"
+) -> "ida_hexrays.minsn_t | None":
+    """Remove *instruction* from *block* and return the one that followed it.
+
+    Use this instead of ``block.remove_from_block``, which breaks IDA's Python
+    bindings after enough calls.  SWIG keeps one reference to its runtime
+    capsule for every native object that Python owns, and drops it when the
+    object is freed.  ``remove_from_block`` makes Python the owner without
+    adding that reference.  Once the capsule has none left, SWIG deletes its
+    class records: IDA returns bare ``SwigPyObject`` values and Python crashes
+    soon after.  IDA 9.4 starts with little more than a hundred references, and
+    one large function can remove more instructions than that.
+
+    The reference is added only when IDA did not add it, so this stays correct
+    if IDA fixes the call.
+    """
+    capsule = _swig_runtime_capsule()
+    was_owned = getattr(instruction, "thisown", False)
+    references = sys.getrefcount(capsule)
+    following = block.remove_from_block(instruction)
+    if (
+        capsule is not None
+        and not was_owned
+        and getattr(instruction, "thisown", False)
+        and sys.getrefcount(capsule) <= references
+    ):
+        ctypes.pythonapi.Py_IncRef(ctypes.py_object(capsule))
+    return following
 
 
 def copy_block_keep(
@@ -752,7 +796,7 @@ def create_standalone_block(
         cur_ins = cur_ins.next
     for insn in inherited_insns:
         new_blk.make_nop(insn)
-        new_blk.remove_from_block(insn)
+        remove_instruction(new_blk, insn)
 
     # Ensure the block has at least one NOP so tail.ea is valid.
     nop_ins = ida_hexrays.minsn_t(safe_ea)
@@ -1939,7 +1983,7 @@ def canonicalize_explicit_return_to_stop_edge(
     ):
         return False
 
-    block.remove_from_block(tail)
+    remove_instruction(block, tail)
     block.type = ida_hexrays.BLT_1WAY
     if not successors:
         block.succset.push_back(stop_serial)

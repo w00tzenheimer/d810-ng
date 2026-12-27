@@ -1,0 +1,18 @@
+id: no-direct-instruction-removal
+snapshots:
+  ? |
+    block.remove_from_block(instruction)
+  : labels:
+    - source: block.remove_from_block(instruction)
+      style: primary
+      start: 0
+      end: 36
+  ? |
+    def clean(mba):
+        blk = mba.get_mblock(1)
+        blk.remove_from_block(blk.head)
+  : labels:
+    - source: blk.remove_from_block(blk.head)
+      style: primary
+      start: 48
+      end: 79
