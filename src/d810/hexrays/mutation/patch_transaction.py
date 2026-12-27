@@ -856,7 +856,7 @@ class HexRaysPatchTransactionParticipant:
             )
         if self.plan.unflatten_proposal is not None:
             comparison = compare_planned_rewrite(self.mba, snapshot, projection.graph)
-            if not comparison.accepted:
+            if not comparison.accepted and comparison.comparable:
                 # The accepted verdict is left out: it is not why this plan fails.
                 raise PatchTransactionPreflightRejected(
                     f"planned rewrite may change behavior: {comparison.reason}"

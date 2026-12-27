@@ -70,10 +70,15 @@ _BINARY_KINDS = {
 
 @dataclass(frozen=True, slots=True)
 class LockstepResult:
-    """Outcome of one lockstep walk; ``reason`` explains a rejection."""
+    """Outcome of one lockstep walk; ``reason`` explains a rejection.
+
+    ``comparable`` is false when the original graph lacks edges, so nothing can
+    be said about the rewrite.
+    """
 
     accepted: bool
     reason: str = ""
+    comparable: bool = True
     original_ea: int | None = None
     rewritten_ea: int | None = None
     visited: int = 0
@@ -694,6 +699,34 @@ class _Lockstep:
         raise _Mismatch("no progress")
 
 
+def _reachable(graph: FlowGraph) -> set[int]:
+    pending, reached = [graph.entry_serial], {graph.entry_serial}
+    while pending:
+        for target in graph.blocks[pending.pop()].succs:
+            if target not in reached:
+                reached.add(target)
+                pending.append(target)
+    return reached
+
+
+def _revived_block(original: FlowGraph, rewritten: FlowGraph) -> int | None:
+    """Return a block with code that only the rewrite can reach, if any.
+
+    The decompiler drops the edges of an indirect jump that it cannot resolve.
+    The handlers behind it are then unreachable until a rewrite connects them.
+    """
+
+    known = _reachable(original)
+    for serial in sorted(_reachable(rewritten) - known):
+        before = original.blocks.get(serial)
+        if (
+            before is not None and before.insn_snapshots
+            and before.start_ea == rewritten.blocks[serial].start_ea
+        ):
+            return serial
+    return None
+
+
 def _describe(side: _Side, point: _Point) -> tuple[int | None, str]:
     settled = side.settle(point)
     if settled is None:
@@ -713,6 +746,12 @@ def walk_rewrite_in_lockstep(
     ``spoiled_registers`` lists those that a call may change; ``None`` means any.
     """
 
+    revived = _revived_block(original, rewritten)
+    if revived is not None:
+        return LockstepResult(
+            False, f"the original graph has no path to block {revived}",
+            comparable=False,
+        )
     lockstep = _Lockstep(original, rewritten, result_registers, spoiled_registers)
     queue = deque([(0, _State(
         _Point(original.entry_serial, 0), _Point(rewritten.entry_serial, 0),
@@ -754,7 +793,7 @@ def walk_rewrite_in_lockstep(
             left = right = "?"
         return LockstepResult(
             False, f"{mismatch} (original {left}; rewritten {right})",
-            left_ea, right_ea, visited,
+            original_ea=left_ea, rewritten_ea=right_ea, visited=visited,
         )
     return LockstepResult(True, visited=visited)
 

@@ -187,6 +187,25 @@ def test_swapped_branch_targets_are_found() -> None:
     assert not walk_rewrite_in_lockstep(choose(1, 2), choose(2, 1)).accepted
 
 
+def test_graph_without_the_edges_of_an_indirect_jump_is_not_comparable() -> None:
+    original = graph({
+        0: ([mov(num(1), STATE)], (1,)),
+        1: ([], (1,)),
+        2: ([call("a")], (1,)),
+        3: ([], ()),
+    })
+    rewritten = graph({
+        0: ([mov(num(1), STATE)], (2,)),
+        1: ([], (1,)),
+        2: ([call("a")], (3,)),
+        3: ([], ()),
+    })
+    result = walk_rewrite_in_lockstep(original, rewritten)
+    assert not result.accepted and not result.comparable
+    dropped = walk_rewrite_in_lockstep(rewritten, straight())
+    assert not dropped.accepted and dropped.comparable
+
+
 def test_endless_loop_must_stay() -> None:
     """A loop that never ends is behavior even if it does nothing."""
 
