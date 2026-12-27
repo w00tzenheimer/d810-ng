@@ -8,21 +8,26 @@ from types import SimpleNamespace
 
 import pytest
 
+from d810.hexrays import instruction_vocabulary as vocabulary
 
-def _load_opcode_lift(monkeypatch: pytest.MonkeyPatch):
-    from d810.hexrays import instruction_vocabulary as vocabulary
 
+@pytest.fixture
+def adapter():
+    """Load the adapter against made-up opcode numbers, then restore it.
+
+    Reloading changes the module that the rest of the process uses.
+    """
     names = vocabulary.live_known_opcode_names()
     fake_sdk = SimpleNamespace(**{name: index + 1 for index, name in enumerate(names)})
-    monkeypatch.setitem(sys.modules, "ida_hexrays", fake_sdk)
     module = importlib.import_module("d810.hexrays.opcode_lift")
-    return importlib.reload(module), vocabulary, fake_sdk
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, "ida_hexrays", fake_sdk)
+        yield importlib.reload(module), fake_sdk
+    importlib.reload(module)
 
 
-def test_sdk_adapter_delegates_every_known_name_to_instruction_vocabulary(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    opcode_lift, vocabulary, sdk = _load_opcode_lift(monkeypatch)
+def test_sdk_adapter_delegates_every_known_name_to_instruction_vocabulary(adapter) -> None:
+    opcode_lift, sdk = adapter
 
     for name in vocabulary.live_known_opcode_names():
         opcode = getattr(sdk, name)
@@ -34,20 +39,16 @@ def test_sdk_adapter_delegates_every_known_name_to_instruction_vocabulary(
         assert opcode_lift.call_kind_from_opcode(opcode) is vocabulary.call_kind_for_opcode_name(name)
 
 
-def test_branch_predicate_reverse_lookup_is_authoritative(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    opcode_lift, vocabulary, sdk = _load_opcode_lift(monkeypatch)
+def test_branch_predicate_reverse_lookup_is_authoritative(adapter) -> None:
+    opcode_lift, sdk = adapter
 
     for name, predicate in vocabulary.live_branch_predicates():
         assert vocabulary.branch_opcode_name_for_predicate(predicate) == name
         assert opcode_lift.branch_opcode_for_predicate(predicate) == getattr(sdk, name)
 
 
-def test_replay_subset_is_closed_intersection_of_kind_and_operand_shape(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    opcode_lift, vocabulary, sdk = _load_opcode_lift(monkeypatch)
+def test_replay_subset_is_closed_intersection_of_kind_and_operand_shape(adapter) -> None:
+    opcode_lift, sdk = adapter
 
     for name in vocabulary.live_known_opcode_names():
         supported = vocabulary.replay_supported_opcode_name(name)
