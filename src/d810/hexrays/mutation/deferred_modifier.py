@@ -303,6 +303,7 @@ from d810.hexrays.mutation.cfg_verify import log_block_info
 from d810.hexrays.mutation.cfg_mutations import make_2way_block_goto
 from d810.hexrays.mutation.cfg_mutations import make_nway_block_goto
 from d810.hexrays.mutation.cfg_mutations import mba_deep_cleaning
+from d810.hexrays.mutation.cfg_mutations import remove_instruction
 from d810.hexrays.mutation.cfg_verify import safe_verify
 from d810.hexrays.mutation.cfg_verify import snapshot_block_for_capture
 from d810.hexrays.mutation.cfg_mutations import remove_block_edge
@@ -1701,7 +1702,7 @@ class DeferredGraphModifier:
                     for instruction, replacement in reversed(swapped):
                         instruction.swap(replacement)
                     for block, helper in reversed(inserted):
-                        block.remove_from_block(helper)
+                        remove_instruction(block, helper)
                     self._instruction_batch_free_kregs(self.mba, ledger)
                     for block in {
                         native_object_identity(block): block
@@ -3700,7 +3701,7 @@ class DeferredGraphModifier:
         """Remove every instruction through the central mutation backend."""
         for instruction in self._block_instructions(block):
             block.make_nop(instruction)
-            block.remove_from_block(instruction)
+            remove_instruction(block, instruction)
 
     def replace_all_instructions_now(
         self,
@@ -3743,7 +3744,7 @@ class DeferredGraphModifier:
             )
         for instruction in instructions[cut_index:]:
             block.make_nop(instruction)
-            block.remove_from_block(instruction)
+            remove_instruction(block, instruction)
         block.insert_into_block(replacement, block.tail)
         if mark_dirty:
             block.mark_lists_dirty()
@@ -3753,7 +3754,7 @@ class DeferredGraphModifier:
         """Remove all explicit NOP instructions from a block."""
         for instruction in self._block_instructions(block):
             if int(instruction.opcode) == int(ida_hexrays.m_nop):
-                block.remove_from_block(instruction)
+                remove_instruction(block, instruction)
 
     def replace_instruction_suffix_now(
         self,
@@ -3777,7 +3778,7 @@ class DeferredGraphModifier:
             )
         for instruction in instructions[cut_indexes[0] :]:
             block.make_nop(instruction)
-            block.remove_from_block(instruction)
+            remove_instruction(block, instruction)
         block.insert_into_block(replacement, block.tail)
         block.mark_lists_dirty()
         self.mba.mark_chains_dirty()
@@ -3809,7 +3810,7 @@ class DeferredGraphModifier:
             raise ValueError("instruction tail replacement requires a suffix")
         for instruction in discarded:
             block.make_nop(instruction)
-            block.remove_from_block(instruction)
+            remove_instruction(block, instruction)
         block.insert_into_block(replacement, block.tail)
         block.mark_lists_dirty()
         self.mba.mark_chains_dirty()
@@ -4202,7 +4203,7 @@ class DeferredGraphModifier:
 
         for instruction in suffix:
             source.make_nop(instruction)
-            source.remove_from_block(instruction)
+            remove_instruction(source, instruction)
         source.type = int(ida_hexrays.BLT_0WAY)
         source.flags &= ~int(ida_hexrays.MBL_GOTO)
         source.mark_lists_dirty()
@@ -12180,7 +12181,7 @@ class DeferredGraphModifier:
         insn = blk.head
         while insn:
             if insn.ea == insn_ea:
-                blk.remove_from_block(insn)
+                remove_instruction(blk, insn)
                 return True
             insn = insn.next
 
@@ -12305,7 +12306,7 @@ class DeferredGraphModifier:
             )
             return False
 
-        blk.remove_from_block(insn)
+        remove_instruction(blk, insn)
         blk.mark_lists_dirty()
         self.mba.mark_chains_dirty()
         return True
@@ -13603,7 +13604,7 @@ class DeferredGraphModifier:
         cursor = rewrite_insn
         while cursor is not None:
             next_insn = cursor.next
-            blk.remove_from_block(cursor)
+            remove_instruction(blk, cursor)
             cursor = next_insn
 
         if preserved_branch is not None:
@@ -18473,7 +18474,7 @@ class DeferredGraphModifier:
                     and cloned_blk.head.opcode == ida_hexrays.m_nop
                     and cloned_blk.head.next is not None
                 ):
-                    cloned_blk.remove_from_block(cloned_blk.head)
+                    remove_instruction(cloned_blk, cloned_blk.head)
                 if clone_expected_serials:
                     self._bind_patch_block_creation(
                         clone_expected_serials[index], cloned_blk.serial
@@ -18921,7 +18922,7 @@ class ImmediateGraphModifier:
         insn = blk.head
         while insn:
             if insn.ea == insn_ea:
-                blk.remove_from_block(insn)
+                remove_instruction(blk, insn)
                 return True
             insn = insn.next
 

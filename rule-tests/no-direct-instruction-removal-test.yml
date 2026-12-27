@@ -1,0 +1,14 @@
+id: no-direct-instruction-removal
+valid:
+  - |
+      remove_instruction(block, instruction)
+  - |
+      def remove_instruction(block, instruction):
+          return block.remove_from_block(instruction)
+invalid:
+  - |
+      block.remove_from_block(instruction)
+  - |
+      def clean(mba):
+          blk = mba.get_mblock(1)
+          blk.remove_from_block(blk.head)
