@@ -20,6 +20,7 @@ from tests.system.runtime.support.disposable_idb import (  # noqa: F401,E402
     copy_of_idb,
 )
 from d810.core import ida_compat
+from d810.mba.attempt_observation import end_outcome_capture, outcome_capture_active
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -29,6 +30,18 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.runtime)
             item.add_marker(pytest.mark.hexrays)
             item.add_marker(pytest.mark.ida_required)
+
+
+@pytest.fixture(autouse=True)
+def _end_leaked_outcome_captures():
+    """Close the captures a test leaves open.
+
+    The count is shared by the whole process, and an open capture turns off
+    the skipping of repeated attempts for every later test.
+    """
+    yield
+    while outcome_capture_active():
+        end_outcome_capture()
 
 
 # =========================================================================
