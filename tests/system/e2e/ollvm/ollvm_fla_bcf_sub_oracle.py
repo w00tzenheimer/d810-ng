@@ -4,6 +4,13 @@ The OLLVM engine can now collapse this sample's dispatcher enough that the
 remaining differences are mostly presentation: local-carrier names, retained
 BCF predicates, and IDA's inferred function type.  This module records the
 semantic checks for this one fixture without requiring exact pseudocode.
+
+The program this sample is based on kept its loop counter, its sum and its output
+pointer apart.  The sample itself was compiled from decompiler output that had
+merged them: ``ollvm_obfuscated.c`` points ``v188``-``v190``, ``v192`` and
+``v193`` all at ``v55``, and in the binary every one of those pointers holds
+``rsp+0x420``.  The oracle therefore requires what the binary does: one variable
+that is counter and sum at once and whose value is also the final store address.
 """
 
 from __future__ import annotations
@@ -20,7 +27,10 @@ FINAL_SELECT_MASK = 0xCD536960
 FINAL_XOR = 0x259CF55E
 FINAL_COMPLEMENT_MASK = 0x32AC969F
 COUNTED_LOOP_BOUND_PATTERN = r"(?:0x64|100)"
-LVALUE_PATTERN = r"(?:LODWORD\([^)]+\)|[A-Za-z_]\w*(?:\[[^\]]+\])?)"
+_CAST = re.compile(
+    r"\(\s*(?:unsigned\s+|signed\s+)?(?:int|char|__int64|_BYTE|_DWORD|_QWORD)\s*\**\s*\)"
+)
+_PART = re.compile(r"\b(?:LODWORD|LOBYTE)\b")
 
 
 @dataclass(frozen=True)
@@ -97,158 +107,81 @@ def prove_terminal_bcf_forms_equivalent() -> bool:
     return _mask32(FINAL_SELECT_MASK ^ FINAL_XOR) == XOR_MASK_COMPLEMENT
 
 
-def _canonical_expr(expr: str) -> str:
-    return re.sub(r"\s+", "", expr)
-
-
 def _strip_dump_line_prefixes(code: str) -> str:
     return re.sub(r"(?m)^\s*\d+:\s?", "", code)
 
 
-def _index_aliases(body: str, index_expr: str) -> set[str]:
-    aliases = {_canonical_expr(index_expr)}
-    changed = True
-    while changed:
-        changed = False
-        for match in re.finditer(
-            rf"\b([A-Za-z_]\w*)\s*=\s*({LVALUE_PATTERN})(?:\s*\+\+)?\s*;",
-            body,
+def _variable(expr: str) -> str:
+    """Name the variable that ``expr`` reads or writes a part of."""
+
+    bare = _PART.sub("", _CAST.sub("", expr))
+    return re.sub(r"[\s()*&]|\[0\]", "", bare)
+
+
+def _shared_loop_variable(code: str) -> str | None:
+    """Return the variable that both counts and sums in the password loop.
+
+    One round is ``old = v; v = v + 1; v = v + password[old] * old`` and the
+    loop runs while ``v < 100``.
+    """
+
+    for match in re.finditer(
+        rf"(?P<start>[^;{{}}]+?)=\s*0\s*;\s*do\s*\{{(?P<body>[^{{}}]*)\}}\s*"
+        rf"while\s*\((?P<test>[^;]+?)<\s*{COUNTED_LOOP_BOUND_PATTERN}[uUlL]*\s*\)",
+        code,
+    ):
+        shared = _variable(match["start"])
+        if shared and _variable(match["test"]) == shared and _is_payload_round(
+            match["body"], shared,
         ):
-            lhs = _canonical_expr(match.group(1))
-            rhs = _canonical_expr(match.group(2))
-            if rhs in aliases and lhs not in aliases:
-                aliases.add(lhs)
-                changed = True
-        for alias in tuple(aliases):
-            if not re.fullmatch(r"[A-Za-z_]\w*", alias):
-                continue
-            for match in re.finditer(
-                rf"\b([A-Za-z_]\w*)\s*=\s*"
-                rf"(?:\([^)]+\)\s*)*"
-                rf"(?:{re.escape(alias)}|LODWORD\(\s*{re.escape(alias)}\s*\)|"
-                rf"\*\s*{re.escape(alias)})(?:\s*\+\+)?\s*;",
-                body,
+            return shared
+    return None
+
+
+def _is_payload_round(body: str, shared: str) -> bool:
+    copies: set[str] = set()
+    counted = summed = False
+    for statement in filter(None, map(str.strip, body.split(";"))):
+        added = re.fullmatch(
+            r"(?P<to>.+?)\+=\s*\*\s*\(\s*\(char \*\)(?P<buffer>.+?)\+\s*"
+            r"(?P<index>\w+)\s*\)\s*\*\s*(?P<factor>\w+)",
+            statement,
+        )
+        if added is not None:
+            if (
+                not counted or summed or _variable(added["to"]) != shared
+                or _variable(added["buffer"]) == shared
+                or not {added["index"], added["factor"]} <= copies
             ):
-                lhs = _canonical_expr(match.group(1))
-                if lhs not in aliases:
-                    aliases.add(lhs)
-                    changed = True
-    return aliases
+                return False
+            summed = True
+            continue
+        target, assigned, source = statement.partition("=")
+        value = source if assigned else target
+        increments = "++" in value
+        if _variable(value.replace("++", "")) != shared or (increments and counted):
+            return False
+        if assigned:
+            if counted:
+                return False
+            copies.add(_variable(target))
+        elif not increments:
+            return False
+        counted |= increments
+    return summed
 
 
-def _rhs_has_password_indexed_multiply(rhs: str, index_aliases: set[str]) -> bool:
-    if "char" not in rhs or "*" not in rhs:
+def _stores_result_through(code: str, shared: str | None) -> bool:
+    """Whether the result goes to the address that ``shared`` holds."""
+
+    if shared is None:
         return False
-    compact = _canonical_expr(rhs)
-    if not any(
-        f"+{alias}" in compact or f"[{alias}]" in compact for alias in index_aliases
-    ):
-        return False
-    if "*" not in rhs:
-        return False
-    multiplier_text = rhs.rsplit("*", 1)[-1].strip()
-    multiplier = re.match(LVALUE_PATTERN, multiplier_text)
-    if multiplier is None:
-        return True
-    return _canonical_expr(multiplier.group(0)) not in index_aliases
-
-
-def _loop_body_has_payload_update(body: str, index_expr: str) -> bool:
-    index_aliases = _index_aliases(body, index_expr)
-    canonical_index = _canonical_expr(index_expr)
-    for match in re.finditer(
-        rf"(?P<lhs>{LVALUE_PATTERN})\s*\+=\s*(?P<rhs>[^;]+);",
-        body,
-        re.MULTILINE,
-    ):
-        lhs = _canonical_expr(match.group("lhs"))
-        if lhs == canonical_index or lhs in index_aliases:
-            continue
-        if _rhs_has_password_indexed_multiply(match.group("rhs"), index_aliases):
-            return True
-    for match in re.finditer(
-        rf"(?P<lhs>{LVALUE_PATTERN})\s*=\s*(?P<rhs>[^;]+);",
-        body,
-        re.MULTILINE,
-    ):
-        lhs = _canonical_expr(match.group("lhs"))
-        if lhs == canonical_index or lhs in index_aliases:
-            continue
-        if _rhs_has_password_indexed_multiply(match.group("rhs"), index_aliases):
-            return True
-    return False
-
-
-def _has_rendered_payload_loop(code: str) -> bool:
-    for match in re.finditer(
-        rf"for\s*\(\s*(?P<idx>[A-Za-z_]\w*)\s*=\s*0\s*;"
-        rf"\s*(?P=idx)\s*<\s*{COUNTED_LOOP_BOUND_PATTERN}\s*;"
-        rf"\s*(?:\+\+\s*(?P=idx)|(?P=idx)\s*\+\+)\s*\)"
-        rf"\s*(?:\{{(?P<braced>.*?)\}}|(?P<single>[^;\n]+;))",
-        code,
-        re.MULTILINE | re.DOTALL,
-    ):
-        body = match.group("braced") or match.group("single") or ""
-        if _loop_body_has_payload_update(body, match.group("idx")):
-            return True
-
-    for match in re.finditer(
-        rf"do\s*(?:\{{(?P<braced>.*?)\}}|(?P<single>[^;]+;))\s*"
-        rf"while\s*\(\s*(?P<idx>{LVALUE_PATTERN})\s*<\s*"
-        rf"{COUNTED_LOOP_BOUND_PATTERN}\s*\)",
-        code,
-        re.MULTILINE | re.DOTALL,
-    ):
-        body = match.group("braced") or match.group("single") or ""
-        if _loop_body_has_payload_update(body, match.group("idx")):
-            return True
-
-    pointer_index = (
-        r"(?:LODWORD\(\s*[A-Za-z_]\w*\s*\)|"
-        r"\*+\s*[A-Za-z_]\w*|[A-Za-z_]\w*)"
-    )
-    for match in re.finditer(
-        rf"while\s*\(\s*(?P<idx>{pointer_index})\s*<\s*"
-        rf"{COUNTED_LOOP_BOUND_PATTERN}[uUlL]*\s*\)\s*"
-        rf"\{{(?P<body>.*?)\}}",
-        code,
-        re.MULTILINE | re.DOTALL,
-    ):
-        identifiers = tuple(
-            item for item in re.findall(r"[A-Za-z_]\w*", match.group("idx"))
-            if item != "LODWORD"
-        )
-        if len(identifiers) != 1:
-            continue
-        token = identifiers[0]
-        lvalue = (
-            rf"(?:LODWORD\(\s*{re.escape(token)}\s*\)|"
-            rf"\*+\s*{re.escape(token)}|{re.escape(token)})"
-        )
-        prefix = code[max(0, match.start() - 1000):match.start()]
-        if not re.search(rf"{lvalue}\s*=\s*0\s*;\s*$", prefix):
-            continue
-        body = match.group("body") or ""
-        progressed = bool(
-            re.search(rf"(?:\+\+\s*{lvalue}|{lvalue}\s*\+\+)", body)
-            or re.search(
-                rf"{lvalue}\s*=\s*(?:\([^)]+\)\s*)*"
-                rf"{lvalue}\s*\+\s*1\s*;",
-                body,
-            )
-        )
-        if progressed and _loop_body_has_payload_update(body, token):
-            return True
-
-    return False
-
-
-def _has_self_feeding_increment_loop(code: str) -> bool:
-    return bool(
-        re.search(
-            r"for\s*\([^;]*;\s*[^;]*;\s*[^)]*\+=\s*\*?\(?[^)]*\*",
-            code,
-            re.MULTILINE,
+    return any(
+        _variable(match["address"]) == shared and _variable(match["value"]) == shared
+        for match in re.finditer(
+            r"^\s*\*\s*\((?:_DWORD|int|unsigned int) \*\)(?P<address>[^=;]+)="
+            r"(?P<value>[^;^]+)\^\s*0x173063C1\s*;",
+            code, re.MULTILINE,
         )
     )
 
@@ -267,17 +200,6 @@ def _has_residual_dispatcher_while_loop(code: str) -> bool:
 
 def _looks_like_uninitialized_return_artifact(code: str) -> bool:
     return "__int64 result;" in code and "return result;" in code
-
-
-def _looks_like_output_sink(code: str) -> bool:
-    if "**a2" in code or "*output" in code or "output[" in code:
-        return True
-    output_aliases = {
-        match.group(1) for match in re.finditer(r"\b([A-Za-z_]\w*)\s*=\s*a2\s*;", code)
-    }
-    return any(
-        re.search(rf"\*{re.escape(alias)}\s*=", code) for alias in output_aliases
-    )
 
 
 def _has_prompt_and_secret_compare(code: str) -> bool:
@@ -469,27 +391,28 @@ def evaluate_ollvm_fla_bcf_sub_oracle(
                 blocker=False,
             )
         )
-    rendered_loop_clean = _has_rendered_payload_loop(
-        code
-    ) and not _has_self_feeding_increment_loop(code)
+    shared = _shared_loop_variable(code)
     checks.append(
         OllvmFlaBcfSubCheck(
-            "clean_counted_loop",
-            rendered_loop_clean,
+            "shared_variable_loop",
+            shared is not None,
             (
-                "rendered loop is a normal 0..0x64 traversal with a password-indexed "
-                "multiply-add into a distinct accumulator carrier"
+                "the password loop counts to 0x64 and sums in one and the same "
+                "variable, as in the binary"
             ),
         )
     )
 
-    rendered_output_sink = _looks_like_output_sink(code)
+    rendered_output_sink = _stores_result_through(code, shared)
     return_artifact = _looks_like_uninitialized_return_artifact(code)
     checks.append(
         OllvmFlaBcfSubCheck(
-            "sink_present",
+            "result_stored_through_shared_variable",
             rendered_output_sink,
-            "rendered output has an observable output sink carrier",
+            (
+                "the final store writes the masked variable to the address the "
+                "variable holds, as in the binary"
+            ),
         )
     )
     checks.append(

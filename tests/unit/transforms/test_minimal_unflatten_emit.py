@@ -123,7 +123,6 @@ from d810.transforms.graph_modification import (
     PreserveLivePredicateCondition,
     RedirectBranch,
     RedirectGoto,
-    ScalarizeLocalAliasAccess,
     SyntheticRegisterNonzeroCondition,
     SyntheticStackValueEqualsCondition,
 )
@@ -168,7 +167,6 @@ from d810.transforms.minimal_unflatten_emit import (
     _hold_local_route_facts,
     _native_bound_route_fact,
     _filter_conditional_arm_pair_for_suppressed_sources,
-    _omit_unreachable_local_alias_scalarizations,
     _delegate_entry_orphan_to_typed_authority,
     _preserve_entry_only_bootstrap_corridor,
     _reobserve_source_dag_comparisons,
@@ -1694,36 +1692,6 @@ def test_shared_physical_delivery_draft_abstains_without_suppressing_safe_siblin
         initial_state=None,
         state_var_stkoff=_STATE,
     ) == [RedirectGoto(from_serial=12, old_target=2, new_target=20)]
-
-
-def test_unreachable_local_alias_scalarization_abstains_without_suppressing_live_sibling() -> None:
-    """Projection-only dead owners cannot enter the scalarization receipt."""
-
-    dead = ScalarizeLocalAliasAccess(
-        block_serial=10,
-        host_ea=0x1280,
-        host_opcode=_OP_MOV,
-        alias_token="%var_dead",
-        base_token="%var_base",
-        host_text_sha1=None,
-        value_size=4,
-        reason="local_alias_scalarization",
-    )
-    live = ScalarizeLocalAliasAccess(
-        block_serial=12,
-        host_ea=0x1300,
-        host_opcode=_OP_MOV,
-        alias_token="%var_live",
-        base_token="%var_base",
-        host_text_sha1=None,
-        value_size=4,
-        reason="local_alias_scalarization",
-    )
-
-    assert _omit_unreachable_local_alias_scalarizations(
-        [dead, live],
-        frozenset({12}),
-    ) == [live]
 
 
 def test_dispatcher_map_route_attaches_typed_fact_for_exact_address_store() -> None:
