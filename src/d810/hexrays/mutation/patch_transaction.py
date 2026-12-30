@@ -571,6 +571,8 @@ class HexRaysPatchTransactionParticipant:
     _unflatten_authority: object | None = field(default=None, init=False, repr=False)
     # Whether comparing the plan with the original showed that it is safe.
     _rewrite_compared: bool = field(default=False, init=False, repr=False)
+    # The applied graph before Hex-Rays simplifies instructions in its blocks.
+    _edited_graph: FlowGraph | None = field(default=None, init=False, repr=False)
     _projected_unflatten_verdict: object | None = field(
         default=None, init=False, repr=False
     )
@@ -1046,8 +1048,17 @@ class HexRaysPatchTransactionParticipant:
             self.mba,
             mutation_gateway=self.gateway,
             bound_transaction=bound,
-            post_apply_hook=self.post_apply_hook,
+            post_apply_hook=(
+                self._capture_edited_graph if self._rewrite_compared
+                else self.post_apply_hook
+            ),
         )
+
+    def _capture_edited_graph(self) -> None:
+        """Keep the applied graph as D810 left it, for the comparison."""
+        if self.post_apply_hook is not None:
+            self.post_apply_hook()
+        self._edited_graph = self.translator.lift(self.mba)
 
     def observe(self, receipt: object, live_graph: object) -> FlowGraph:
         if live_graph is not self.mba:
@@ -1161,8 +1172,12 @@ class _PatchTransactionLifecycle:
         if source is None:
             raise RuntimeError("patch validation lacks immutable source authority")
         if self.participant._rewrite_compared:
+            # Hex-Rays may merge instructions right after the edits, which the
+            # comparison would report as a difference.
+            edited = self.participant._edited_graph
             comparison = compare_applied_rewrite(
-                self.participant.mba, source, observed,
+                self.participant.mba, source,
+                observed if edited is None else edited,
             )
             self.participant._observe_comparison("applied", comparison)
             if not comparison.accepted:

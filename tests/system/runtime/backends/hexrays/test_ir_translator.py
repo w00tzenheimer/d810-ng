@@ -99,7 +99,7 @@ def _capture_mop_snapshot_without_ida():
     namespace = {
         "CfgMopSnapshot": __import__("d810.ir.flowgraph", fromlist=["MopSnapshot"]).MopSnapshot,
         "ida_hexrays": SimpleNamespace(
-            mop_z=0, mop_d=1, mop_r=2, mop_n=3, mop_S=4, mop_a=5,
+            mop_z=0, mop_d=1, mop_r=2, mop_n=3, mop_S=4, mop_a=5, mop_p=14,
             mop_b=6, mop_v=7, mop_l=8, mop_c=9, mop_f=10, mop_h=11,
             m_call=12, NOSIZE=-1,
         ),

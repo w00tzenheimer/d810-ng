@@ -19,7 +19,6 @@ from d810.backends.hexrays.mutation.backend import (
     HexRaysPatchPlanRuntime,
 )
 from d810.core.events import EventEmitter
-from d810.core import observability_preanalysis
 from d810.hexrays.ir.mba_identity_index import MbaBlockIdentityIndex
 from d810.hexrays.mutation.mba_mutation_events import (
     MbaCfgTransactionAuthorityObserved,
@@ -2922,7 +2921,7 @@ def test_canonical_phase_observer_contains_subscriber_failure(
         raise RuntimeError("diagnostic subscriber failed")
 
     monkeypatch.setattr(
-        observability_preanalysis,
+        authority_observability,
         "observe_fact_observations_for_latest_snapshot",
         fail_subscriber,
     )
@@ -3182,7 +3181,7 @@ def test_canonical_phase_observer_rejects_non_singleton_rows(
     )
     published = []
     monkeypatch.setattr(
-        observability_preanalysis,
+        authority_observability,
         "observe_fact_observations_for_latest_snapshot",
         lambda *_args: published.append(_args),
     )
