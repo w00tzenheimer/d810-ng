@@ -40,9 +40,16 @@ from d810.hexrays.hooks.callback_mutation_diagnostics import (
     build_callback_nop_inventory_records,
     capture_block_nop_sites,
     capture_live_nop_sites,
+    nop_records_are_read,
 )
 from d810.hexrays.lifecycle import _emit_flowgraph_ready_event
-from d810.hexrays.observability import observe_optblock_callback_exception
+from d810.hexrays.mba_serializer import mba_contents
+from d810.hexrays.observability import (
+    diagnostics_enabled,
+    mba_to_block_snapshots,
+    observe_optblock_callback_exception,
+    request_capture_mba_snapshot,
+)
 from d810.hexrays.ir.native_identity import NativeIdentity, native_object_identity
 from d810.hexrays.ir_maturity import ida_maturity_to_ir
 from d810.hexrays.mutation.return_carrier_corruption import (
@@ -962,16 +969,13 @@ class BlockOptimizerManager(ida_hexrays.optblock_t):
         mba: ida_hexrays.mbl_array_t = blk.mba
 
         if (mba is not None) and (mba.maturity != self.current_maturity):
-            callback_input_snapshot = None
+            callback_input_contents = None
             try:
-                from d810.hexrays.mba_serializer import mba_to_block_snapshots
-
-                callback_input_snapshot = tuple(mba_to_block_snapshots(mba))
+                callback_input_contents = mba_contents(mba)
             except Exception:
                 # Snapshot comparison is a conservative notification aid, not
-                # an execution prerequisite. Minimal SDK test doubles and an
-                # unavailable diagnostic serializer must not suppress maturity
-                # transitions or queued run-later work.
+                # an execution prerequisite. Minimal SDK test doubles must not
+                # suppress maturity transitions or queued run-later work.
                 pass
             if main_logger.debug_on:
                 main_logger.debug(
@@ -981,13 +985,8 @@ class BlockOptimizerManager(ida_hexrays.optblock_t):
 
             # --- Diagnostic: post_d810 snapshot for the PREVIOUS maturity ---
             _post_snap_ref = None
-            if self.current_maturity is not None:
+            if self.current_maturity is not None and diagnostics_enabled():
                 try:
-                    from d810.hexrays.mba_serializer import mba_to_block_snapshots
-                    from d810.hexrays.observability import (
-                        request_capture_mba_snapshot,
-                    )
-
                     _prev_mat_name = maturity_to_string(self.current_maturity)
                     _post_snap_ref = request_capture_mba_snapshot(
                         blocks=mba_to_block_snapshots(mba),
@@ -1047,22 +1046,18 @@ class BlockOptimizerManager(ida_hexrays.optblock_t):
 
             # --- Diagnostic: pre_d810 snapshot for the NEW maturity ---
             _pre_snap_ref = None
-            try:
-                from d810.hexrays.mba_serializer import mba_to_block_snapshots
-                from d810.hexrays.observability import (
-                    request_capture_mba_snapshot,
-                )
-
-                _new_mat_name = maturity_to_string(self.current_maturity)
-                _pre_snap_ref = request_capture_mba_snapshot(
-                    blocks=mba_to_block_snapshots(mba),
-                    label=f"maturity_{_new_mat_name}_pre_d810",
-                    func_ea=int(getattr(mba, "entry_ea", 0) or 0),
-                    maturity=_new_mat_name,
-                    phase="pre_d810",
-                )
-            except Exception:
-                pass  # diagnostic, never gates decompilation
+            if diagnostics_enabled():
+                try:
+                    _new_mat_name = maturity_to_string(self.current_maturity)
+                    _pre_snap_ref = request_capture_mba_snapshot(
+                        blocks=mba_to_block_snapshots(mba),
+                        label=f"maturity_{_new_mat_name}_pre_d810",
+                        func_ea=int(getattr(mba, "entry_ea", 0) or 0),
+                        maturity=_new_mat_name,
+                        phase="pre_d810",
+                    )
+                except Exception:
+                    pass  # diagnostic, never gates decompilation
 
             mba_ea = int(getattr(mba, "entry_ea", 0) or 0)
             _emit_flowgraph_ready_event(
@@ -1093,11 +1088,9 @@ class BlockOptimizerManager(ida_hexrays.optblock_t):
                 self._run_pass_pipeline_once(mba, phase_label="MMAT_GLBOPT2")
 
             callback_changed = False
-            if callback_input_snapshot is not None:
+            if callback_input_contents is not None:
                 try:
-                    callback_changed = callback_input_snapshot != tuple(
-                        mba_to_block_snapshots(mba)
-                    )
+                    callback_changed = callback_input_contents != mba_contents(mba)
                 except Exception:
                     # The input was observable but the post-state was not.
                     # Conservatively ask Hex-Rays to revisit the MBA.
@@ -1645,7 +1638,7 @@ class BlockOptimizerManager(ida_hexrays.optblock_t):
         mba: object,
     ) -> tuple[LiveNopSite, ...] | None:
         """Capture NOP sites only when the diagnostic consumer is installed."""
-        if self._fact_consumer_callback is None:
+        if self._fact_consumer_callback is None or not nop_records_are_read():
             return None
         try:
             return capture_live_nop_sites(mba)
@@ -1661,7 +1654,7 @@ class BlockOptimizerManager(ida_hexrays.optblock_t):
         block: object,
     ) -> tuple[LiveNopSite, ...] | None:
         """Capture only the block owned by one optblock callback."""
-        if self._fact_consumer_callback is None:
+        if self._fact_consumer_callback is None or not nop_records_are_read():
             return None
         try:
             return capture_block_nop_sites(block)

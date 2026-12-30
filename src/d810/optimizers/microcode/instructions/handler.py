@@ -338,6 +338,10 @@ class _InsertionOrderedRuleSet(typing.Generic[T_Rule]):
         else:
             self._provider_rules.pop(rule, None)
 
+    @property
+    def has_provider_rules(self) -> bool:
+        return bool(self._provider_rules)
+
     def provider_rules(self) -> typing.Iterator[T_Rule]:
         return iter(self._provider_rules)
 
@@ -744,6 +748,14 @@ class InstructionOptimizer(Registrant, typing.Generic[T_Rule]):
         finally:
             self._pending_replacement_rule = None
             self._pending_replacement_context = None
+
+    def has_provider_state(self) -> bool:
+        """Return whether ``clear_pending_provider_observation`` has work to do."""
+        return (
+            self._pending_replacement_rule is not None
+            or self._pending_replacement_context is not None
+            or self.rules.has_provider_rules
+        )
 
     def clear_pending_provider_observation(self) -> None:
         """Finalize stale callback state and always drop local references."""

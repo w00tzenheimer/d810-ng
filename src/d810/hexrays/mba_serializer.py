@@ -304,6 +304,32 @@ def _record_register_definition(
     }
 
 
+# ---------- change detection ----------
+
+
+def mba_contents(mba: "ida_hexrays.mba_t") -> tuple[object, ...]:
+    """Return a value that differs if the blocks or instructions of ``mba`` differ.
+
+    This is much cheaper than comparing two diagnostic snapshots.
+    """
+
+    contents: list[object] = []
+    for serial in range(mba.qty):
+        blk = mba.get_mblock(serial)
+        instructions = []
+        insn = blk.head
+        while insn is not None:
+            instructions.append((insn.ea, insn.opcode, insn.iprops, insn.dstr()))
+            insn = insn.next
+        contents.append((
+            blk.type, blk.start, blk.end,
+            tuple(blk.succ(index) for index in range(blk.nsucc())),
+            tuple(blk.pred(index) for index in range(blk.npred())),
+            tuple(instructions),
+        ))
+    return tuple(contents)
+
+
 # ---------- main serializer ----------
 
 

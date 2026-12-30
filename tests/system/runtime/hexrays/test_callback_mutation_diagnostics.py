@@ -6,6 +6,8 @@ from types import MethodType, SimpleNamespace
 import ida_hexrays
 import pytest
 
+from d810.core import observability
+from d810.core.observability_events import FactConsumersForLatestSnapshot
 from d810.core.stats import OptimizationStatistics
 from d810.core.execution_journal import (
     DecompilationSessionId,
@@ -24,6 +26,18 @@ from d810.hexrays.hooks.optblock_adapter import BlockOptimizerManager
 from d810.hexrays.hooks.optinsn_adapter import InstructionOptimizerManager
 from d810.hexrays.hooks.safe_point_coordinator import HexRaysSafePointCoordinator
 from d810.optimizers.microcode.flow.context import FlowMaturityContext
+
+
+@pytest.fixture(autouse=True)
+def nop_record_reader():
+    """The records are built only when something reads them."""
+
+    def read(_event) -> None:
+        return None
+
+    observability.subscribe(FactConsumersForLatestSnapshot, read)
+    yield read
+    observability.unsubscribe(FactConsumersForLatestSnapshot, read)
 
 
 class _Instruction:
@@ -507,6 +521,28 @@ def test_block_optimizer_reports_a_rule_nop_write_that_returns_zero() -> None:
     assert len(persisted) == 1
     assert persisted[0].decision == "mutation_unreported"
     assert persisted[0].payload["callback_name"] == "unreported_nop_writer"
+
+
+def test_block_optimizer_builds_no_nop_records_without_a_reader(
+    nop_record_reader,
+) -> None:
+    manager = BlockOptimizerManager(
+        OptimizationStatistics(),
+        Path("."),
+        ctx_cls=FlowMaturityContext,
+    )
+    manager.configure(fact_consumer_callback=lambda _func_ea, _records: None)
+    block = _Block(
+        serial=0,
+        start=0x401000,
+        end=0x401020,
+        head=_Instruction(ida_hexrays.m_nop, 0x401010),
+    )
+    _Mba((block,))
+
+    assert len(manager._capture_callback_block_nop_sites(block)) == 1
+    observability.unsubscribe(FactConsumersForLatestSnapshot, nop_record_reader)
+    assert manager._capture_callback_block_nop_sites(block) is None
 
 
 def test_block_optimizer_nop_diagnostics_are_callback_block_local() -> None:

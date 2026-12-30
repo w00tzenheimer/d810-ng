@@ -5,6 +5,13 @@ from dataclasses import dataclass
 import ida_hexrays
 
 from d810.analyses.value_flow.model import FactConsumerRecord
+from d810.core.observability import has_subscribers
+from d810.core.observability_events import FactConsumersForLatestSnapshot
+
+
+def nop_records_are_read() -> bool:
+    """Return whether anything reads the records that this module builds."""
+    return has_subscribers(FactConsumersForLatestSnapshot)
 
 
 def _runtime_identity(value: object) -> int:
@@ -295,4 +302,5 @@ __all__ = [
     "build_callback_nop_inventory_records",
     "capture_block_nop_sites",
     "capture_live_nop_sites",
+    "nop_records_are_read",
 ]
