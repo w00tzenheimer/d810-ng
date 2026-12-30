@@ -408,6 +408,35 @@ def flowgraph_content(graph: FlowGraph) -> tuple[object, ...]:
     )
 
 
+class FlowGraphSummary:
+    """Remember the fingerprint and content of the last graph object."""
+
+    def __init__(self) -> None:
+        self._graph: FlowGraph | None = None
+        self._fingerprint: str | None = None
+        self._content: tuple[object, ...] | None = None
+
+    def fingerprint(self, graph: FlowGraph) -> str:
+        """Return :func:`flowgraph_content_fingerprint` of ``graph``."""
+        self._select(graph)
+        if self._fingerprint is None:
+            self._fingerprint = flowgraph_content_fingerprint(graph)
+        return self._fingerprint
+
+    def content(self, graph: FlowGraph) -> tuple[object, ...]:
+        """Return :func:`flowgraph_content` of ``graph``."""
+        self._select(graph)
+        if self._content is None:
+            self._content = flowgraph_content(graph)
+        return self._content
+
+    def _select(self, graph: FlowGraph) -> None:
+        if graph is not self._graph:
+            self._graph = graph
+            self._fingerprint = None
+            self._content = None
+
+
 @dataclass(frozen=True, slots=True)
 class UnflattenRoundInputs:
     """Everything one unflattening round reads, as plain data.
@@ -464,6 +493,7 @@ class UnchangedRoundMemo:
 
 __all__ = [
     "DispatcherProgressLedger",
+    "FlowGraphSummary",
     "UnchangedRoundMemo",
     "UnflattenRoundInputs",
     "flowgraph_content",

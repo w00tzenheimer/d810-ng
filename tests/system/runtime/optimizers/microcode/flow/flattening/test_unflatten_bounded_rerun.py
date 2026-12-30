@@ -2946,9 +2946,9 @@ class TestUnflattenBoundedRerunGate:
             _FunctionPassManager,
         )
         monkeypatch.setattr(
-            unflat_mod,
-            "lift_function",
-            lambda mba, maturity: SimpleNamespace(
+            unflat_mod.RepeatedLifter,
+            "lift",
+            lambda self, mba: SimpleNamespace(
                 flow_graph=flow_graph,
                 func_ea=int(mba.entry_ea),
                 live_source=mba,
@@ -3167,9 +3167,9 @@ class TestUnflattenBoundedRerunGate:
         )
         monkeypatch.setattr(unflat_mod, "FunctionPassManager", _FunctionPassManager)
         monkeypatch.setattr(
-            unflat_mod,
-            "lift_function",
-            lambda mba, maturity: SimpleNamespace(
+            unflat_mod.RepeatedLifter,
+            "lift",
+            lambda self, mba: SimpleNamespace(
                 flow_graph=SimpleNamespace(blocks={}),
                 func_ea=int(mba.entry_ea),
                 live_source=mba,

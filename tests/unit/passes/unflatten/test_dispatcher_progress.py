@@ -21,6 +21,7 @@ from d810.ir.flowgraph import (
 from d810.ir.maturity import IRMaturity
 from d810.passes.unflatten.dispatcher_progress import (
     DispatcherProgressLedger,
+    FlowGraphSummary,
     UnchangedRoundMemo,
     UnflattenRoundInputs,
     flowgraph_content,
@@ -461,3 +462,18 @@ def test_a_graph_gets_one_cleanup_turn():
 
     ledger.reset_all()
     assert ledger.take_cleanup_turn(0x402000, _MAT, "graph")
+
+
+def test_graph_summary_is_computed_once_per_graph_object():
+    summary = FlowGraphSummary()
+    first, second = _round_graph(1), _round_graph(2)
+
+    content = summary.content(first)
+    assert content == flowgraph_content(first)
+    assert summary.content(first) is content
+    assert summary.fingerprint(first) == flowgraph_content_fingerprint(first)
+
+    assert summary.content(second) == flowgraph_content(second)
+    changed = replace(second, blocks={0: replace(second.blocks[0], start_ea=0x402000)})
+    assert summary.fingerprint(changed) == flowgraph_content_fingerprint(changed)
+    assert summary.fingerprint(changed) != flowgraph_content_fingerprint(second)
