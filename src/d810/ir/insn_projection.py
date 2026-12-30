@@ -671,19 +671,21 @@ def _nested_effect_sites(
     host_instruction_ea: int,
     sites: list[InstructionEffectSite],
     visited: set[int],
+    include_pure_calls: bool,
 ) -> None:
     """Collect effectful SUBINSNs while retaining their host EA provenance."""
     if mop is None or id(mop) in visited:
         return
     visited.add(id(mop))
     if mop.kind is OperandKind.SUBINSN and mop.sub_kind is InsnKind.CALL:
-        sites.append(
-            InstructionEffectSite(
-                instruction_ea=int(host_instruction_ea),
-                kind=InstructionEffectKind.CALL,
-                host_instruction_ea=int(host_instruction_ea),
+        if include_pure_calls or not mop.sub_call_is_pure:
+            sites.append(
+                InstructionEffectSite(
+                    instruction_ea=int(host_instruction_ea),
+                    kind=InstructionEffectKind.CALL,
+                    host_instruction_ea=int(host_instruction_ea),
+                )
             )
-        )
     elif mop.kind is OperandKind.SUBINSN and mop.sub_kind is InsnKind.STORE:
         sites.append(
             InstructionEffectSite(
@@ -698,15 +700,23 @@ def _nested_effect_sites(
             host_instruction_ea=host_instruction_ea,
             sites=sites,
             visited=visited,
+            include_pure_calls=include_pure_calls,
         )
 
 
-def project_instruction_effect_sites(block: BlockSnapshot) -> tuple[InstructionEffectSite, ...]:
+def project_instruction_effect_sites(
+    block: BlockSnapshot,
+    *,
+    include_pure_calls: bool = True,
+) -> tuple[InstructionEffectSite, ...]:
     """Return every top-level and nested portable effect in stable order.
 
     Nested Hex-Rays SUBINs do not carry an independent portable EA. Their
     host instruction EA is therefore retained on the typed site so callers
     cannot silently drop a nested call/store or invent a new coordinate.
+
+    ``include_pure_calls=False`` leaves out nested calls that write nothing but
+    their result, for callers that only ask what may be overwritten.
     """
     sites: list[InstructionEffectSite] = []
     for snapshot in block.insn_snapshots:
@@ -716,18 +726,21 @@ def project_instruction_effect_sites(block: BlockSnapshot) -> tuple[InstructionE
             host_instruction_ea=host_ea,
             sites=sites,
             visited=set(),
+            include_pure_calls=include_pure_calls,
         )
         _nested_effect_sites(
             snapshot.r,
             host_instruction_ea=host_ea,
             sites=sites,
             visited=set(),
+            include_pure_calls=include_pure_calls,
         )
         _nested_effect_sites(
             snapshot.d,
             host_instruction_ea=host_ea,
             sites=sites,
             visited=set(),
+            include_pure_calls=include_pure_calls,
         )
         for instruction in project_instruction_sequence(snapshot):
             instruction_ea = int(instruction.attrs.get("ea", host_ea))
