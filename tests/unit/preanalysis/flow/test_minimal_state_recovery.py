@@ -1095,6 +1095,38 @@ def test_current_physical_state_write_rejects_nonexecuting_or_stale_value(
     )
 
 
+@pytest.mark.parametrize(
+    ("argument", "is_kept"),
+    (
+        (MopSnapshot(kind=OperandKind.NUMBER, value=0x2000, size=8), True),
+        (MopSnapshot(kind=OperandKind.SUBINSN, size=8, sub_kind=InsnKind.CALL), False),
+        (MopSnapshot(kind=OperandKind.SUBINSN, size=8, sub_kind=InsnKind.STORE), False),
+    ),
+    ids=("pure_call", "real_call_in_argument", "store_in_argument"),
+)
+def test_state_write_survives_only_a_call_that_writes_nothing(
+    argument: MopSnapshot,
+    is_kept: bool,
+) -> None:
+    """An SSE constant load after the state write must not hide the write."""
+    call = MopSnapshot(
+        kind=OperandKind.SUBINSN, size=16, sub_kind=InsnKind.CALL,
+        args=(argument,), sub_call_is_pure=True,
+    )
+    graph = FlowGraph({
+        1: _blk(1, (), (), (
+            _mov(0x1100, _num(7), _stk(_STATE_OFF)),
+            _mov(0x1104, call, replace(_reg(512), size=16)),
+        ), ea=0x1100),
+    }, entry_serial=1, func_ea=0x1000)
+    witness = minimal_state_recovery._native_bound_physical_state_write_witness(
+        graph, source_serial=1,
+        state_identity=StorageIdentity(StorageIdentityKind.STACK, _STATE_OFF),
+        state_constant=7,
+    )
+    assert (witness is not None) is is_kept
+
+
 def test_assertion_is_not_a_source_local_register_assignment() -> None:
     graph = FlowGraph({
         1: _blk(1, (), (), (

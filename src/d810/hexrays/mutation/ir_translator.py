@@ -432,6 +432,19 @@ def _capture_nested_call_args(
     return () if captured is None else captured.args
 
 
+def _nested_call_is_pure(inner: object) -> bool:
+    """Whether Hex-Rays knows that a nested call only computes its result."""
+    callinfo_mop = getattr(inner, "d", None)
+    if getattr(callinfo_mop, "t", None) != ida_hexrays.mop_f:
+        return False
+    callinfo = getattr(callinfo_mop, "f", None)
+    return bool(
+        callinfo is not None
+        and int(getattr(callinfo, "flags", 0)) & int(ida_hexrays.FCI_PURE)
+        and callinfo.spoiled.empty()
+    )
+
+
 def capture_mop_snapshot(
     mop: "ida_hexrays.mop_t",
     lvar_stkoff_map: dict[int, int] | None = None,
@@ -477,6 +490,7 @@ def capture_mop_snapshot(
         sub_kind = sub_value_op_kind = sub_raw_opcode = sub_predicate_kind = None
         sub_l = sub_r = None
         args: tuple[CfgMopSnapshot, ...] = ()
+        call_is_pure = False
         if inner is not None:
             rotate = _capture_rotate_helper_subinstruction(
                 inner,
@@ -520,6 +534,7 @@ def capture_mop_snapshot(
             sub_r = capture_mop_snapshot(getattr(inner, "r", None), lvar_stkoff_map)
             if sub_kind is InsnKind.CALL:
                 args = _capture_nested_call_args(inner, lvar_stkoff_map)
+                call_is_pure = _nested_call_is_pure(inner)
         return CfgMopSnapshot(
             t=t,
             size=size,
@@ -531,6 +546,7 @@ def capture_mop_snapshot(
             sub_l=sub_l,
             sub_r=sub_r,
             args=args,
+            sub_call_is_pure=call_is_pure,
             kind=kind,
         )
     if t == ida_hexrays.mop_a:
