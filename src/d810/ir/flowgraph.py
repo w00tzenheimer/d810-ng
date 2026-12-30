@@ -175,6 +175,9 @@ class MopSnapshot:
     # carries its arguments here too; they are not repeated in ``stack_refs``.
     # A single UNKNOWN child means the arguments could not be obtained.
     args: tuple["MopSnapshot", ...] = ()
+    # True for a nested call that the backend knows to write neither memory nor
+    # any register except its result. Its arguments can still have effects.
+    sub_call_is_pure: bool = False
 
     def __post_init__(self) -> None:
         if self.raw_operand_type is None and self.t >= 0:

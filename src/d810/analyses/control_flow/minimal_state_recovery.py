@@ -813,7 +813,9 @@ def _unique_current_physical_u32_state_move(
         if not snapshot.is_assert
     )
     try:
-        if project_instruction_effect_sites(replace(block, insn_snapshots=suffix)):
+        if project_instruction_effect_sites(
+            replace(block, insn_snapshots=suffix), include_pure_calls=False
+        ):
             return None
     except (TypeError, ValueError, OverflowError):
         return None
