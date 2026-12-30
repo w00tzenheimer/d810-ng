@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import inspect
 import pathlib
@@ -34,6 +35,7 @@ from d810.hexrays.hooks.callback_mutation_diagnostics import (
     LiveNopSite,
     build_callback_nop_delta_records,
     capture_block_nop_sites,
+    nop_records_are_read,
 )
 from d810.hexrays.hooks.quiet_attempts import QuietAttempts
 from d810.hexrays.ir.minsn_utils import build_z3_equivalence_proof
@@ -344,6 +346,21 @@ class InstructionOptimizerRuntimeState:
     active_optimizers: tuple[object, ...]
     analyzer: object
     children: tuple[_InstructionChildRuntimeState, ...]
+
+
+@functools.lru_cache(maxsize=None)
+def _callback_capabilities(
+    has_block: bool, may_touch_neighboring_instructions: bool
+) -> NativeCallbackCapabilities:
+    """Return the shared description of what one kind of callback may do."""
+    return NativeCallbackCapabilities(
+        block_context_available=has_block,
+        may_touch_neighboring_instructions=may_touch_neighboring_instructions,
+        may_mark_lists_dirty=has_block,
+        may_verify_mba=has_block,
+    )
+
+
 def _callback_mba(block: object | None) -> object | None:
     """Return a callback block's MBA without dereferencing null SDK blocks."""
     if block is None:
@@ -1039,6 +1056,9 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
             if id(optimizer) in seen:
                 continue
             seen.add(id(optimizer))
+            pending = getattr(optimizer, "has_provider_state", None)
+            if pending is not None and not pending():
+                continue
             clear = getattr(optimizer, "clear_pending_provider_observation", None)
             if not callable(clear):
                 continue
@@ -1395,6 +1415,7 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
 
         self._residual_admission_cache_key = None
         self._residual_admission_cache_value = False
+        self._residual_rules = {}
         self._forget_quiet_attempts()
 
     def _forget_quiet_attempts(self) -> None:
@@ -1612,8 +1633,10 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
         block: object,
     ) -> tuple[LiveNopSite, ...] | None:
         """Capture GLBOPT2 NOP sites only when diagnostics are installed."""
+        if self._fact_consumer_callback is None or not nop_records_are_read():
+            return None
         mba = _callback_mba(block)
-        if self._fact_consumer_callback is None or int(
+        if int(
             getattr(mba, "maturity", -1)
         ) < int(ida_hexrays.MMAT_GLBOPT2):
             return None
@@ -1695,13 +1718,8 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
             )
         except (TypeError, ValueError):
             maturity = -1
-        capabilities = NativeCallbackCapabilities(
-            block_context_available=bool(has_block),
-            may_touch_neighboring_instructions=bool(
-                has_block and not (int(optflags) & _OPTI_NO_LDXOPT)
-            ),
-            may_mark_lists_dirty=bool(has_block),
-            may_verify_mba=bool(has_block),
+        capabilities = _callback_capabilities(
+            has_block, has_block and not (optflags & _OPTI_NO_LDXOPT)
         )
         lifecycle = getattr(self, "_decompilation_lifecycle", None)
         generation = 0
@@ -2741,14 +2759,22 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
         self._residual_admission_cache_value = False
         return False
 
-    @staticmethod
-    def _set_residual_admission(optimizer: object, admitted: bool) -> None:
+    def _set_residual_admission(self, optimizer: object, admitted: bool) -> None:
         """Give residual rules a callback-local fast-tier admission decision."""
 
-        for rule in getattr(optimizer, "rules", ()) or ():
-            setter = getattr(rule, "set_residual_admission", None)
-            if callable(setter):
-                setter(admitted)
+        rules = getattr(optimizer, "rules", ()) or ()
+        residual_rules = getattr(self, "_residual_rules", None)
+        if residual_rules is None:
+            residual_rules = self._residual_rules = {}
+        cached = residual_rules.get(id(optimizer))
+        if cached is None or cached[0] is not rules or cached[1] != len(rules):
+            cached = (rules, len(rules), tuple(
+                rule for rule in rules
+                if callable(getattr(rule, "set_residual_admission", None))
+            ))
+            residual_rules[id(optimizer)] = cached
+        for rule in cached[2]:
+            rule.set_residual_admission(admitted)
 
     def _allowed_rule_names_for_callback(
         self,
@@ -2832,14 +2858,14 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
         instruction_key = None
         for ins_optimizer in selected_optimizers:
             self._last_optimizer_tried = ins_optimizer
-            receipt_scope_key = self._cycle_receipt_scope_key(
-                func_ea=func_ea,
-                ins_ea=site_key[2],
-                optimizer=ins_optimizer,
-            )
             receipt_rule_names = frozenset()
-            receipts_by_input = getattr(self, "_cycle_receipts", {}).get(
-                receipt_scope_key
+            cycle_receipts = getattr(self, "_cycle_receipts", None)
+            receipts_by_input = cycle_receipts and cycle_receipts.get(
+                self._cycle_receipt_scope_key(
+                    func_ea=func_ea,
+                    ins_ea=site_key[2],
+                    optimizer=ins_optimizer,
+                )
             )
             if receipts_by_input:
                 receipt_rule_names = frozenset(
