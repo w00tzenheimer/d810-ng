@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from d810.analyses.control_flow import rewrite_lockstep
@@ -478,6 +480,23 @@ def jump_if_below(left: MopSnapshot, right: MopSnapshot, target: int) -> InsnSna
     )
 
 
+def jump_if_nested_below(
+    left: MopSnapshot, right: MopSnapshot, target: int, *,
+    predicate: PredicateKind = PredicateKind.NE, value: int = 0,
+) -> InsnSnapshot:
+    """Compare the result of ``left < right`` with ``value`` and branch."""
+
+    nested = MopSnapshot(
+        kind=OperandKind.SUBINSN, size=1, sub_kind=InsnKind.SET,
+        sub_predicate_kind=PredicateKind.ULT, sub_l=left, sub_r=right,
+    )
+    return insn(
+        InsnKind.COND_JUMP, nested, num(value, 1),
+        MopSnapshot(kind=OperandKind.BLOCK, block_ref=target), name="nested",
+        predicate_kind=predicate, compare_width=1, is_conditional_jump=True,
+    )
+
+
 def store(value: MopSnapshot, pointer: MopSnapshot) -> InsnSnapshot:
     return insn(InsnKind.STORE, value, reg(200, 2), pointer)
 
@@ -510,9 +529,13 @@ IS_SMALL_BEHIND_POINTER = below(load(POINTER), num(100))
 
 
 @pytest.mark.parametrize("test", [IS_SMALL, IS_SMALL_BEHIND_POINTER])
-def test_branch_may_replace_a_stored_comparison(test: InsnSnapshot) -> None:
+@pytest.mark.parametrize("jump", [jump_if_below, jump_if_nested_below])
+def test_branch_may_replace_a_stored_comparison(
+    test: InsnSnapshot,
+    jump: Callable[[MopSnapshot, MopSnapshot, int], InsnSnapshot],
+) -> None:
     original = stored(*SETUP, test, mov(num(7), STATE))
-    direct = choose(*SETUP, jump=jump_if_below(COUNT, num(100), 2))
+    direct = choose(*SETUP, jump=jump(COUNT, num(100), 2))
     result = walk_rewrite_in_lockstep(original, direct)
     assert result.accepted, result.reason
 
@@ -525,8 +548,15 @@ def test_branch_may_replace_a_stored_comparison(test: InsnSnapshot) -> None:
         jump_if_below(POINTER, num(100), 2),
         jump_if_below(var(0x44), num(100), 2),
         jump_if_equal(COUNT, 100, 2),
+        jump_if_nested_below(COUNT, num(101), 2),
+        jump_if_nested_below(COUNT, num(100), 1),
+        jump_if_nested_below(COUNT, num(100), 2, predicate=PredicateKind.EQ),
+        jump_if_nested_below(COUNT, num(100), 2, value=1),
     ],
-    ids=["other bound", "swapped", "pointer itself", "other variable", "other test"],
+    ids=[
+        "other bound", "swapped", "pointer itself", "other variable", "other test",
+        "nested other bound", "nested swapped", "nested is zero", "nested is not one",
+    ],
 )
 def test_branch_must_perform_the_stored_comparison(jump: InsnSnapshot) -> None:
     original = stored(*SETUP, IS_SMALL_BEHIND_POINTER)

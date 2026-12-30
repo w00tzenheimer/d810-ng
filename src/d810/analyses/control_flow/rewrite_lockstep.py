@@ -332,11 +332,21 @@ def _plain_value(
 def _condition(insn: InsnSnapshot, constants: Constants) -> _Condition | None:
     """Return the comparison that ``insn`` stores or branches on."""
 
-    left = _plain_value(insn.l, constants)
-    right = _plain_value(insn.r, constants)
-    if insn.predicate_kind is None or left is None or right is None:
+    predicate, first, second = insn.predicate_kind, insn.l, insn.r
+    if (
+        predicate is PredicateKind.NE
+        and first is not None and first.kind is OperandKind.SUBINSN
+        and first.sub_kind is InsnKind.SET
+        and _constant(second, constants) == 0
+    ):
+        # "(a < b) is not zero" is the comparison "a < b".
+        predicate = first.sub_predicate_kind
+        first, second = first.sub_l, first.sub_r
+    left = _plain_value(first, constants)
+    right = _plain_value(second, constants)
+    if predicate is None or left is None or right is None:
         return None
-    return _Condition(insn.predicate_kind, left, right)
+    return _Condition(predicate, left, right)
 
 
 def _sign_extend(value: int, size: int) -> int:
