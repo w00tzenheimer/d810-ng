@@ -593,3 +593,67 @@ def test_stored_comparison_must_hold_on_every_path(
     direct = program([], jump_if_below(COUNT, num(100), 5), first=5)
     result = walk_rewrite_in_lockstep(original, direct)
     assert result.accepted is not changed, result.reason
+
+
+def _pair(low: MopSnapshot, high: MopSnapshot) -> MopSnapshot:
+    return MopSnapshot(
+        kind=OperandKind.PAIR, sub_l=low, sub_r=high, size=low.size + high.size,
+    )
+
+
+LOW, HIGH = var(0x40), var(0x60)
+
+
+@pytest.mark.parametrize("half", [LOW, HIGH], ids=["low", "high"])
+def test_both_halves_of_a_pair_are_read(half: MopSnapshot) -> None:
+    use = call("use", _pair(LOW, HIGH))
+    prepare = {
+        item.stkoff: add(ARGUMENT, num(item.stkoff), item) for item in (LOW, HIGH)
+    }
+    original = flattened(list(prepare.values()), [use], prepare=[])
+    kept = straight(*prepare.values(), use)
+    lost = straight(*(
+        item for offset, item in prepare.items() if offset != half.stkoff
+    ), use)
+    assert walk_rewrite_in_lockstep(original, kept).accepted
+    assert not walk_rewrite_in_lockstep(original, lost).accepted
+
+
+@pytest.mark.parametrize("half", [LOW, HIGH], ids=["low", "high"])
+def test_both_halves_of_a_pair_are_written(half: MopSnapshot) -> None:
+    split = mov(var(0x100, 8), _pair(LOW, HIGH))
+    original = flattened([split], [call("use", half)], prepare=[])
+    assert walk_rewrite_in_lockstep(
+        original, straight(split, call("use", half)),
+    ).accepted
+    assert not walk_rewrite_in_lockstep(
+        original, straight(call("use", half)),
+    ).accepted
+
+
+def test_constant_written_to_a_pair_does_not_decide_a_branch() -> None:
+    # Both halves are 1. Reading the bytes as if they were adjacent says that
+    # the high half is 0, and would skip the call.
+    split = mov(num(0x1_0000_0001, 8), _pair(LOW, HIGH))
+
+    def choose(target: int) -> FlowGraph:
+        return graph({
+            0: ([split, jump_if_equal(HIGH, 0, target)], (1, target)),
+            1: ([call("a")], (2,)),
+            2: ([], ()),
+            3: ([call("b")], (2,)),
+        })
+
+    assert not walk_rewrite_in_lockstep(choose(2), choose(3)).accepted
+    skipped = graph({0: ([split], (1,)), 1: ([], ())})
+    assert not walk_rewrite_in_lockstep(choose(2), skipped).accepted
+
+
+@pytest.mark.parametrize("pair", [
+    MopSnapshot(kind=OperandKind.PAIR, size=8),
+    _pair(LOW, MopSnapshot(kind=OperandKind.UNKNOWN, size=4)),
+], ids=["halves unknown", "one half unknown"])
+def test_pair_that_cannot_be_read_is_refused(pair: MopSnapshot) -> None:
+    for instruction in (call("use", pair), mov(var(0x100, 8), pair)):
+        side = straight(instruction)
+        assert not walk_rewrite_in_lockstep(side, side).accepted

@@ -13,7 +13,7 @@ import pytest
 
 import d810.hexrays.mutation.patch_transaction as patch_transaction
 from d810.analyses.control_flow.rewrite_lockstep import LockstepResult
-from d810.hexrays.mutation.ir_translator import lift
+from d810.hexrays.mutation.ir_translator import capture_mop_snapshot, lift
 from d810.hexrays.mutation.patch_transaction import (
     HexRaysPatchTransactionParticipant,
 )
@@ -23,7 +23,7 @@ from d810.hexrays.mutation.rewrite_equivalence import (
     registers_spoiled_by_calls,
     result_registers,
 )
-from d810.ir.flowgraph import InsnKind
+from d810.ir.flowgraph import InsnKind, OperandKind
 from d810.testing.runner import _resolve_test_project_index
 from d810.transforms.graph_modification import RetargetOutputStore, ZeroStateWrite
 from tests.typed_patch_authority import compile_patch_plan
@@ -66,6 +66,16 @@ def _unflattening(d810_state) -> Iterator[Callable[[], str]]:
 @pytest.mark.ida_required
 class TestRewriteEquivalence:
     binary_name = "libobfuscated.dll"
+
+    def test_a_pair_keeps_its_low_and_high_half(
+        self, ida_database, configure_hexrays,
+    ) -> None:
+        pair = ida_hexrays.mop_t()
+        pair.make_reg_pair(8, 24, 4)
+        captured = capture_mop_snapshot(pair)
+        assert captured.kind is OperandKind.PAIR
+        assert (captured.sub_l.reg, captured.sub_l.size) == (8, 4)
+        assert (captured.sub_r.reg, captured.sub_r.size) == (24, 4)
 
     def test_result_registers_cover_integers_and_floats(
         self, ida_database, configure_hexrays,
