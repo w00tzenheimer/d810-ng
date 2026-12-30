@@ -125,8 +125,8 @@ NATIVE_KEY = make_native_key()
 
 
 @pytest.fixture(autouse=True)
-def _accept_rewrite_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Skip the comparison with the live function.
+def _rewrites_cannot_be_compared(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave every plan to the authority checks.
 
     These tests use hand-made graphs without a live function behind them.
     ``test_rewrite_equivalence.py`` tests the comparison on real functions.
@@ -134,7 +134,9 @@ def _accept_rewrite_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         patch_transaction, "compare_planned_rewrite",
-        lambda _mba, _original, _planned, _plan: LockstepResult(True),
+        lambda _mba, _original, _planned, _plan: LockstepResult(
+            False, comparable=False,
+        ),
     )
 
 

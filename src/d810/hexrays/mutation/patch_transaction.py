@@ -11,7 +11,9 @@ from d810.analyses.control_flow.graph_checks import (
     check_effectful_reachability_preserved,
     check_terminal_reachability_preserved,
 )
+from d810.analyses.control_flow.rewrite_lockstep import LockstepResult
 import d810.transforms.unflatten_authority_facade as unflatten_authority_api
+from d810.hexrays.observability import observe_rewrite_comparison
 from d810.ir.flowgraph import FlowGraph
 from d810.transforms.cfg_transaction import (
     BoundCfgTransaction,
@@ -43,7 +45,10 @@ from d810.transforms.patch_binding import (
     observed_patch_binding,
     validate_bound_patch_plan,
 )
-from d810.hexrays.mutation.rewrite_equivalence import compare_planned_rewrite
+from d810.hexrays.mutation.rewrite_equivalence import (
+    compare_applied_rewrite,
+    compare_planned_rewrite,
+)
 from d810.hexrays.mutation.semantic_ownership import (
     find_patch_plan_semantic_ownership_overlap,
     format_patch_plan_semantic_ownership_overlap,
@@ -564,6 +569,8 @@ class HexRaysPatchTransactionParticipant:
         repr=False,
     )
     _unflatten_authority: object | None = field(default=None, init=False, repr=False)
+    # Whether comparing the plan with the original showed that it is safe.
+    _rewrite_compared: bool = field(default=False, init=False, repr=False)
     _projected_unflatten_verdict: object | None = field(
         default=None, init=False, repr=False
     )
@@ -703,17 +710,41 @@ class HexRaysPatchTransactionParticipant:
                 format_patch_plan_semantic_ownership_overlap(overlap)
             )
 
-    def preflight(self, projection: CfgProjection) -> PreparedCfgTransaction:
-        if projection is not self._projection:
-            raise ValueError("patch preflight changed immutable projection authority")
-        if self._prepared is not None:
-            raise RuntimeError("patch preflight authority is single-use")
-        if bool(getattr(self.gateway, "active", False)):
-            raise RuntimeError("patch preflight requires an idle gateway")
-        snapshot = self._snapshot
-        if snapshot is None:
-            raise RuntimeError("patch preflight lacks immutable source snapshot")
-        self._reject_committed_semantic_overlap()
+    def _accept_by_comparison(
+        self, snapshot: FlowGraph, projection: CfgProjection,
+    ) -> bool:
+        """Compare an unflattening rewrite with the original.
+
+        Return whether that settled it.  ``False`` means the two cannot be
+        compared, so the plan needs the other checks.
+        """
+
+        if self.plan.unflatten_proposal is None:
+            return False
+        comparison = compare_planned_rewrite(
+            self.mba, snapshot, projection.graph, self.plan,
+        )
+        self._observe_comparison("planned", comparison)
+        if not comparison.accepted and comparison.comparable:
+            raise PatchTransactionPreflightRejected(
+                f"planned rewrite may change behavior: {comparison.reason}"
+            )
+        return comparison.accepted
+
+    def _observe_comparison(self, phase: str, comparison: LockstepResult) -> None:
+        observe_rewrite_comparison(
+            func_ea=self._snapshot.func_ea,
+            maturity=str(self.plan.source_maturity),
+            phase=phase,
+            result=comparison,
+            attempt=self.attempt_id,
+        )
+
+    def _check_authority(
+        self, snapshot: FlowGraph, projection: CfgProjection,
+    ) -> tuple[object | None, object | None]:
+        """Check a plan that was not compared; return its verdict and authority."""
+
         terminal_reachability = check_terminal_reachability_preserved(
             snapshot,
             post_adj=projection.graph.as_adjacency_dict(),
@@ -739,11 +770,6 @@ class HexRaysPatchTransactionParticipant:
             terminal_reachability,
         )
 
-        self.structural_context.require_scope(
-            self.attempt_id,
-            self.gateway.native_key,
-            self._structural_coordinates(),
-        )
         semantic_timed_result = transaction_api.prepare_unflatten_authority_timed(
             source=snapshot,
             projection=projection,
@@ -854,15 +880,30 @@ class HexRaysPatchTransactionParticipant:
                 f"{effectful_detail}"
                 f"entry={entry_reachability.reason}",
             )
-        if self.plan.unflatten_proposal is not None:
-            comparison = compare_planned_rewrite(
-                self.mba, snapshot, projection.graph, self.plan,
+        return semantic_verdict, semantic_authority
+
+    def preflight(self, projection: CfgProjection) -> PreparedCfgTransaction:
+        if projection is not self._projection:
+            raise ValueError("patch preflight changed immutable projection authority")
+        if self._prepared is not None:
+            raise RuntimeError("patch preflight authority is single-use")
+        if bool(getattr(self.gateway, "active", False)):
+            raise RuntimeError("patch preflight requires an idle gateway")
+        snapshot = self._snapshot
+        if snapshot is None:
+            raise RuntimeError("patch preflight lacks immutable source snapshot")
+        self._reject_committed_semantic_overlap()
+        self.structural_context.require_scope(
+            self.attempt_id,
+            self.gateway.native_key,
+            self._structural_coordinates(),
+        )
+        semantic_verdict = semantic_authority = None
+        self._rewrite_compared = self._accept_by_comparison(snapshot, projection)
+        if not self._rewrite_compared:
+            semantic_verdict, semantic_authority = self._check_authority(
+                snapshot, projection,
             )
-            if not comparison.accepted and comparison.comparable:
-                # The accepted verdict is left out: it is not why this plan fails.
-                raise PatchTransactionPreflightRejected(
-                    f"planned rewrite may change behavior: {comparison.reason}"
-                )
         contract = self.contract
         if contract is None:
             CfgContract().verify_projection(projection, scope="full")
@@ -871,6 +912,8 @@ class HexRaysPatchTransactionParticipant:
             contract.verify_projection(projection, scope="full")
             contract.verify(self.mba, projection=projection, phase="pre")
             obligations = ("cfg_projection", "live_pre_check")
+        if self._rewrite_compared:
+            obligations += ("rewrite_comparison",)
         self._projected_unflatten_verdict = semantic_verdict
         self._unflatten_authority = semantic_authority
         semantic_obligations = ()
@@ -1117,6 +1160,33 @@ class _PatchTransactionLifecycle:
         source = self.participant._snapshot
         if source is None:
             raise RuntimeError("patch validation lacks immutable source authority")
+        if self.participant._rewrite_compared:
+            comparison = compare_applied_rewrite(
+                self.participant.mba, source, observed,
+            )
+            self.participant._observe_comparison("applied", comparison)
+            if not comparison.accepted:
+                raise PatchTransactionPostObservationRejected(
+                    f"applied rewrite may change behavior: {comparison.reason}"
+                )
+        else:
+            self._validate_authority(source, observed)
+        post_projection = CfgProjection(
+            plan_id=self.prepared.projection.plan_id,
+            snapshot_id=self.prepared.projection.snapshot_id,
+            graph=observed,
+            focus_refs=self.prepared.projection.focus_refs,
+        )
+        contract = self.participant.contract
+        if contract is None:
+            CfgContract().verify_projection(post_projection, scope="full")
+        else:
+            contract.verify_projection(post_projection, scope="full")
+        return observed
+
+    def _validate_authority(self, source: FlowGraph, observed: FlowGraph) -> None:
+        """Check the applied graph of a plan that was not compared."""
+
         active_unflatten_authority = self.bound.unflatten_authority
         if active_unflatten_authority is not None:
             try:
@@ -1244,18 +1314,6 @@ class _PatchTransactionLifecycle:
                     + ("" if detail is None else f"; detail={detail}"),
                     unflatten_verdict=semantic_verdict,
                 )
-        post_projection = CfgProjection(
-            plan_id=self.prepared.projection.plan_id,
-            snapshot_id=self.prepared.projection.snapshot_id,
-            graph=observed,
-            focus_refs=self.prepared.projection.focus_refs,
-        )
-        contract = self.participant.contract
-        if contract is None:
-            CfgContract().verify_projection(post_projection, scope="full")
-        else:
-            contract.verify_projection(post_projection, scope="full")
-        return observed
 
     def commit(
         self,

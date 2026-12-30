@@ -185,6 +185,37 @@ def _authority_phase_payloads(
     return evidence
 
 
+def _assert_rewrite_compared(
+    function_ea: int, path: Path, session_id: str,
+) -> None:
+    """Require a committed rewrite that matched the original twice."""
+
+    with sqlite3.connect(path) as conn:
+        committed = {
+            str(attempt_id) for (attempt_id,) in conn.execute(
+                "SELECT attempt_id FROM cfg_transaction_attempts "
+                "WHERE func_ea_i64=? AND session_id=? "
+                "AND current_phase='committed'",
+                (int(function_ea), str(session_id)),
+            )
+        }
+        payloads = [
+            json.loads(payload) for (payload,) in conn.execute(
+                "SELECT payload FROM fact_observations "
+                "WHERE func_ea_i64=? AND kind='unflatten_rewrite_comparison'",
+                (int(function_ea),),
+            )
+        ]
+    accepted = {
+        (item["attempt_id"], item["phase"])
+        for item in payloads if item["accepted"]
+    }
+    assert any(
+        {(attempt, "planned"), (attempt, "applied")} <= accepted
+        for attempt in committed
+    ), (committed, payloads)
+
+
 def _assert_authority_accepted(
     function_ea: int,
     path: Path,
@@ -556,19 +587,7 @@ class TestUnflatteningEffectSafetyDecompilation:
             function_ea,
             started_after=started_after,
         )
-        authority_rows = _assert_authority_accepted(
-            function_ea,
-            path,
-            session_id,
-        )
-        _emit_authority_oracle(
-            "sub_7FF8569F0540",
-            function_ea,
-            path,
-            session_id,
-            authority_rows,
-        )
-        require_target_authority_policy(authority_rows, "A")
+        _assert_rewrite_compared(function_ea, path, session_id)
         _assert_exact_call_reachable(
             function_ea,
             path,

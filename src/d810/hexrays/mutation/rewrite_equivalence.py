@@ -16,6 +16,7 @@ from d810.transforms.edit_simulator import project_instruction_edits
 from d810.transforms.plan import PatchNopInstructions, PatchPlan
 
 __all__ = [
+    "compare_applied_rewrite",
     "compare_planned_rewrite",
     "registers_spoiled_by_calls",
     "result_registers",
@@ -121,5 +122,22 @@ def compare_planned_rewrite(
         return LockstepResult(False, str(error))
     return walk_rewrite_in_lockstep(
         original, planned, result_registers=results,
+        spoiled_registers=registers_spoiled_by_calls(mba),
+    )
+
+
+def compare_applied_rewrite(
+    mba: ida_hexrays.mba_t, original: FlowGraph, applied: FlowGraph,
+) -> LockstepResult:
+    """Return whether ``applied`` keeps the behavior of ``original``.
+
+    ``applied`` was captured from ``mba`` after the rewrite.
+    """
+
+    results = result_registers()
+    if not results:
+        return LockstepResult(False, "the function result register is unknown")
+    return walk_rewrite_in_lockstep(
+        original, applied, result_registers=results,
         spoiled_registers=registers_spoiled_by_calls(mba),
     )
