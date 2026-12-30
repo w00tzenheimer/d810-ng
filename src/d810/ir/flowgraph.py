@@ -168,6 +168,7 @@ class MopSnapshot:
     sub_predicate_kind: "PredicateKind | None" = None
     sub_l: "MopSnapshot | None" = None
     sub_r: "MopSnapshot | None" = None
+    # A PAIR operand keeps its low half in ``sub_l`` and its high half in ``sub_r``.
     # Function call argument lists (Hex-Rays mop_f) projected as nested
     # portable operands. The ARG_LIST operand itself remains provenance; these
     # children are the analysis surface. A SUBINSN whose ``sub_kind`` is CALL

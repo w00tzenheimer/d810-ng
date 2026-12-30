@@ -64,6 +64,7 @@ LOOKAHEAD = 400
 _VALUE_NUMBER = re.compile(r"\{\d+(?:,\d+)*\}")
 _STACK_NAME = re.compile(r"%\w+(@\w+)?")
 _BLOCK_TARGET = re.compile(r"@\d+(?=$|[^\w.])")
+_CASE_TARGET = re.compile(r"=> \d+")
 _CONDITIONAL = (InsnKind.COND_JUMP, InsnKind.EQUALITY_JUMP)
 _BINARY_KINDS = {
     InsnKind.ADD: BinaryOp.ADD, InsnKind.SUB: BinaryOp.SUB,
@@ -202,7 +203,16 @@ _UNDERSTOOD = frozenset({
     OperandKind.STRING, OperandKind.SUBINSN, OperandKind.STACK,
     OperandKind.GLOBAL, OperandKind.BLOCK, OperandKind.ARG_LIST,
     OperandKind.ADDRESS, OperandKind.HELPER, OperandKind.CASE_LIST,
+    OperandKind.PAIR,
 })
+
+
+def _pair_halves(pair: MopSnapshot) -> tuple[MopSnapshot, MopSnapshot]:
+    """Return the low and high half of a value split over two places."""
+
+    if pair.sub_l is None or pair.sub_r is None:
+        raise _Mismatch("unsupported operand pair")
+    return pair.sub_l, pair.sub_r
 
 
 def _facts(insn: InsnSnapshot) -> _Facts:
@@ -214,6 +224,11 @@ def _facts(insn: InsnSnapshot) -> _Facts:
     if insn.d is not None:
         if memory_write or is_call or insn.d.kind is OperandKind.SUBINSN:
             evaluated.extend(_walk(insn.d))
+        elif insn.d.kind is OperandKind.PAIR:
+            halves = _pair_halves(insn.d)
+            writes = _bytes_of(halves[0]) | _bytes_of(halves[1])
+            if any(not _bytes_of(half) for half in halves):
+                raise _Mismatch("unsupported destination pair")
         else:
             writes = _bytes_of(insn.d)
             if insn.d.kind is OperandKind.GLOBAL:
@@ -221,6 +236,8 @@ def _facts(insn: InsnSnapshot) -> _Facts:
     for operand in evaluated + ([insn.d] if insn.d is not None else []):
         if operand.kind not in _UNDERSTOOD:
             raise _Mismatch(f"unsupported operand {operand.kind.value}")
+        if operand.kind is OperandKind.PAIR:
+            _pair_halves(operand)
     nested = {operand.sub_kind for operand in evaluated}
     calls = is_call or InsnKind.CALL in nested
     loads = (
@@ -229,6 +246,9 @@ def _facts(insn: InsnSnapshot) -> _Facts:
     text = _VALUE_NUMBER.sub("", insn.display_text)
     if insn.kind in _CONDITIONAL:
         text = _BLOCK_TARGET.sub("@", text)
+    elif insn.kind is InsnKind.TABLE_JUMP:
+        # The walk follows every case, and a rewrite may renumber its target.
+        text = _CASE_TARGET.sub("=>", text)
     return _Facts(
         text=" ".join(text.split()),
         reads=frozenset().union(*(_bytes_of(item) for item in evaluated)),
@@ -312,11 +332,21 @@ def _plain_value(
 def _condition(insn: InsnSnapshot, constants: Constants) -> _Condition | None:
     """Return the comparison that ``insn`` stores or branches on."""
 
-    left = _plain_value(insn.l, constants)
-    right = _plain_value(insn.r, constants)
-    if insn.predicate_kind is None or left is None or right is None:
+    predicate, first, second = insn.predicate_kind, insn.l, insn.r
+    if (
+        predicate is PredicateKind.NE
+        and first is not None and first.kind is OperandKind.SUBINSN
+        and first.sub_kind is InsnKind.SET
+        and _constant(second, constants) == 0
+    ):
+        # "(a < b) is not zero" is the comparison "a < b".
+        predicate = first.sub_predicate_kind
+        first, second = first.sub_l, first.sub_r
+    left = _plain_value(first, constants)
+    right = _plain_value(second, constants)
+    if predicate is None or left is None or right is None:
         return None
-    return _Condition(insn.predicate_kind, left, right)
+    return _Condition(predicate, left, right)
 
 
 def _sign_extend(value: int, size: int) -> int:
@@ -512,7 +542,9 @@ class _Lockstep:
 
         insn, facts = side.insn(point), side.facts(point)
         value = None
-        if insn.d is not None and facts.writes and not facts.calls:
+        # The bytes of a pair are not next to each other, so they stay unknown.
+        whole = insn.d is not None and insn.d.kind is not OperandKind.PAIR
+        if whole and facts.writes and not facts.calls:
             value = _evaluate(
                 insn.kind, insn.value_op_kind, insn.l, insn.r,
                 insn.d.size, constants,
@@ -538,7 +570,8 @@ class _Lockstep:
         base = min((item[1] for item in facts.writes), default=0)
         pointer = (
             _stack_address(insn.l, constants)
-            if insn.kind is InsnKind.MOV and len(facts.writes) == POINTER_SIZE
+            if whole and insn.kind is InsnKind.MOV
+            and len(facts.writes) == POINTER_SIZE
             else None
         )
         for byte in facts.writes:

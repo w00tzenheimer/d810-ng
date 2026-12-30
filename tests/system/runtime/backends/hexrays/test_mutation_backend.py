@@ -19,7 +19,6 @@ from d810.backends.hexrays.mutation.backend import (
     HexRaysPatchPlanRuntime,
 )
 from d810.core.events import EventEmitter
-from d810.core import observability_preanalysis
 from d810.hexrays.ir.mba_identity_index import MbaBlockIdentityIndex
 from d810.hexrays.mutation.mba_mutation_events import (
     MbaCfgTransactionAuthorityObserved,
@@ -125,8 +124,8 @@ NATIVE_KEY = make_native_key()
 
 
 @pytest.fixture(autouse=True)
-def _accept_rewrite_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Skip the comparison with the live function.
+def _rewrites_cannot_be_compared(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Leave every plan to the authority checks.
 
     These tests use hand-made graphs without a live function behind them.
     ``test_rewrite_equivalence.py`` tests the comparison on real functions.
@@ -134,7 +133,9 @@ def _accept_rewrite_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         patch_transaction, "compare_planned_rewrite",
-        lambda _mba, _original, _planned, _plan: LockstepResult(True),
+        lambda _mba, _original, _planned, _plan: LockstepResult(
+            False, comparable=False,
+        ),
     )
 
 
@@ -2920,7 +2921,7 @@ def test_canonical_phase_observer_contains_subscriber_failure(
         raise RuntimeError("diagnostic subscriber failed")
 
     monkeypatch.setattr(
-        observability_preanalysis,
+        authority_observability,
         "observe_fact_observations_for_latest_snapshot",
         fail_subscriber,
     )
@@ -3180,7 +3181,7 @@ def test_canonical_phase_observer_rejects_non_singleton_rows(
     )
     published = []
     monkeypatch.setattr(
-        observability_preanalysis,
+        authority_observability,
         "observe_fact_observations_for_latest_snapshot",
         lambda *_args: published.append(_args),
     )

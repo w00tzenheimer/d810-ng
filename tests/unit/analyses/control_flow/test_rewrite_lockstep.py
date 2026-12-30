@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from d810.analyses.control_flow import rewrite_lockstep
@@ -187,6 +189,44 @@ def test_swapped_branch_targets_are_found() -> None:
 
     assert walk_rewrite_in_lockstep(choose(1, 2), choose(1, 2)).accepted
     assert not walk_rewrite_in_lockstep(choose(1, 2), choose(2, 1)).accepted
+
+
+def _switch(cases: dict[int, str], *, first: int = 1) -> FlowGraph:
+    """Switch on the argument; each case calls a function in its own block."""
+
+    targets = {value: first + number for number, value in enumerate(cases)}
+    end = first + len(cases)
+    listed = ", ".join(f"{value} => {target}" for value, target in targets.items())
+    jump = InsnSnapshot(
+        opcode=-1, ea=0x1000, operands=(),
+        display_text=f"jtbl {show(ARGUMENT)}, {{{listed}, def => {end}}}",
+        l=ARGUMENT, kind=InsnKind.TABLE_JUMP,
+        r=MopSnapshot(kind=OperandKind.CASE_LIST, switch_cases=(
+            *(((value,), target) for value, target in targets.items()), ((), end),
+        )),
+    )
+    return graph({
+        0: ([jump], (*targets.values(), end)),
+        **{targets[value]: ([call(name)], (end,)) for value, name in cases.items()},
+        end: ([], ()),
+    })
+
+
+def test_switch_may_have_renumbered_targets() -> None:
+    result = walk_rewrite_in_lockstep(
+        _switch({3: "a", 4: "b"}), _switch({3: "a", 4: "b"}, first=11),
+    )
+    assert result.accepted, result.reason
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [{3: "b", 4: "a"}, {3: "a", 5: "b"}, {3: "a"}, {3: "a", 4: "b", 5: "c"}],
+    ids=["swapped", "other value", "lost case", "extra case"],
+)
+def test_changed_switch_is_found(cases: dict[int, str]) -> None:
+    original = _switch({3: "a", 4: "b"})
+    assert not walk_rewrite_in_lockstep(original, _switch(cases)).accepted
 
 
 def test_graph_without_the_edges_of_an_indirect_jump_is_not_comparable() -> None:
@@ -440,6 +480,23 @@ def jump_if_below(left: MopSnapshot, right: MopSnapshot, target: int) -> InsnSna
     )
 
 
+def jump_if_nested_below(
+    left: MopSnapshot, right: MopSnapshot, target: int, *,
+    predicate: PredicateKind = PredicateKind.NE, value: int = 0,
+) -> InsnSnapshot:
+    """Compare the result of ``left < right`` with ``value`` and branch."""
+
+    nested = MopSnapshot(
+        kind=OperandKind.SUBINSN, size=1, sub_kind=InsnKind.SET,
+        sub_predicate_kind=PredicateKind.ULT, sub_l=left, sub_r=right,
+    )
+    return insn(
+        InsnKind.COND_JUMP, nested, num(value, 1),
+        MopSnapshot(kind=OperandKind.BLOCK, block_ref=target), name="nested",
+        predicate_kind=predicate, compare_width=1, is_conditional_jump=True,
+    )
+
+
 def store(value: MopSnapshot, pointer: MopSnapshot) -> InsnSnapshot:
     return insn(InsnKind.STORE, value, reg(200, 2), pointer)
 
@@ -472,9 +529,13 @@ IS_SMALL_BEHIND_POINTER = below(load(POINTER), num(100))
 
 
 @pytest.mark.parametrize("test", [IS_SMALL, IS_SMALL_BEHIND_POINTER])
-def test_branch_may_replace_a_stored_comparison(test: InsnSnapshot) -> None:
+@pytest.mark.parametrize("jump", [jump_if_below, jump_if_nested_below])
+def test_branch_may_replace_a_stored_comparison(
+    test: InsnSnapshot,
+    jump: Callable[[MopSnapshot, MopSnapshot, int], InsnSnapshot],
+) -> None:
     original = stored(*SETUP, test, mov(num(7), STATE))
-    direct = choose(*SETUP, jump=jump_if_below(COUNT, num(100), 2))
+    direct = choose(*SETUP, jump=jump(COUNT, num(100), 2))
     result = walk_rewrite_in_lockstep(original, direct)
     assert result.accepted, result.reason
 
@@ -487,8 +548,15 @@ def test_branch_may_replace_a_stored_comparison(test: InsnSnapshot) -> None:
         jump_if_below(POINTER, num(100), 2),
         jump_if_below(var(0x44), num(100), 2),
         jump_if_equal(COUNT, 100, 2),
+        jump_if_nested_below(COUNT, num(101), 2),
+        jump_if_nested_below(COUNT, num(100), 1),
+        jump_if_nested_below(COUNT, num(100), 2, predicate=PredicateKind.EQ),
+        jump_if_nested_below(COUNT, num(100), 2, value=1),
     ],
-    ids=["other bound", "swapped", "pointer itself", "other variable", "other test"],
+    ids=[
+        "other bound", "swapped", "pointer itself", "other variable", "other test",
+        "nested other bound", "nested swapped", "nested is zero", "nested is not one",
+    ],
 )
 def test_branch_must_perform_the_stored_comparison(jump: InsnSnapshot) -> None:
     original = stored(*SETUP, IS_SMALL_BEHIND_POINTER)
@@ -555,3 +623,67 @@ def test_stored_comparison_must_hold_on_every_path(
     direct = program([], jump_if_below(COUNT, num(100), 5), first=5)
     result = walk_rewrite_in_lockstep(original, direct)
     assert result.accepted is not changed, result.reason
+
+
+def _pair(low: MopSnapshot, high: MopSnapshot) -> MopSnapshot:
+    return MopSnapshot(
+        kind=OperandKind.PAIR, sub_l=low, sub_r=high, size=low.size + high.size,
+    )
+
+
+LOW, HIGH = var(0x40), var(0x60)
+
+
+@pytest.mark.parametrize("half", [LOW, HIGH], ids=["low", "high"])
+def test_both_halves_of_a_pair_are_read(half: MopSnapshot) -> None:
+    use = call("use", _pair(LOW, HIGH))
+    prepare = {
+        item.stkoff: add(ARGUMENT, num(item.stkoff), item) for item in (LOW, HIGH)
+    }
+    original = flattened(list(prepare.values()), [use], prepare=[])
+    kept = straight(*prepare.values(), use)
+    lost = straight(*(
+        item for offset, item in prepare.items() if offset != half.stkoff
+    ), use)
+    assert walk_rewrite_in_lockstep(original, kept).accepted
+    assert not walk_rewrite_in_lockstep(original, lost).accepted
+
+
+@pytest.mark.parametrize("half", [LOW, HIGH], ids=["low", "high"])
+def test_both_halves_of_a_pair_are_written(half: MopSnapshot) -> None:
+    split = mov(var(0x100, 8), _pair(LOW, HIGH))
+    original = flattened([split], [call("use", half)], prepare=[])
+    assert walk_rewrite_in_lockstep(
+        original, straight(split, call("use", half)),
+    ).accepted
+    assert not walk_rewrite_in_lockstep(
+        original, straight(call("use", half)),
+    ).accepted
+
+
+def test_constant_written_to_a_pair_does_not_decide_a_branch() -> None:
+    # Both halves are 1. Reading the bytes as if they were adjacent says that
+    # the high half is 0, and would skip the call.
+    split = mov(num(0x1_0000_0001, 8), _pair(LOW, HIGH))
+
+    def choose(target: int) -> FlowGraph:
+        return graph({
+            0: ([split, jump_if_equal(HIGH, 0, target)], (1, target)),
+            1: ([call("a")], (2,)),
+            2: ([], ()),
+            3: ([call("b")], (2,)),
+        })
+
+    assert not walk_rewrite_in_lockstep(choose(2), choose(3)).accepted
+    skipped = graph({0: ([split], (1,)), 1: ([], ())})
+    assert not walk_rewrite_in_lockstep(choose(2), skipped).accepted
+
+
+@pytest.mark.parametrize("pair", [
+    MopSnapshot(kind=OperandKind.PAIR, size=8),
+    _pair(LOW, MopSnapshot(kind=OperandKind.UNKNOWN, size=4)),
+], ids=["halves unknown", "one half unknown"])
+def test_pair_that_cannot_be_read_is_refused(pair: MopSnapshot) -> None:
+    for instruction in (call("use", pair), mov(var(0x100, 8), pair)):
+        side = straight(instruction)
+        assert not walk_rewrite_in_lockstep(side, side).accepted

@@ -54,7 +54,6 @@ def test_accepted_observed_diagnostics_do_not_reclassify_a_receipted_ledger(
     assert observation.payload["generation"] == 3
 
     import d810.hexrays.observability as authority_observability
-    from d810.core import observability_preanalysis
 
     captured = []
     monkeypatch.setattr(
@@ -71,7 +70,7 @@ def test_accepted_observed_diagnostics_do_not_reclassify_a_receipted_ledger(
         authority_observability, "_has_subscribers", lambda _event: True
     )
     monkeypatch.setattr(
-        observability_preanalysis,
+        authority_observability,
         "observe_fact_observations_for_latest_snapshot",
         lambda source_ea, observations: captured.append((source_ea, observations)),
     )

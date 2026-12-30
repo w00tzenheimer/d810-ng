@@ -546,6 +546,16 @@ def capture_mop_snapshot(
             sub_l=inner,
             kind=kind,
         )
+    if t == ida_hexrays.mop_p:
+        # A value split over two places; ``sub_l`` is the low half.
+        pair = getattr(mop, "pair", None)
+        return CfgMopSnapshot(
+            t=t,
+            size=size,
+            sub_l=capture_mop_snapshot(getattr(pair, "lop", None), lvar_stkoff_map),
+            sub_r=capture_mop_snapshot(getattr(pair, "hop", None), lvar_stkoff_map),
+            kind=kind,
+        )
     if t == ida_hexrays.mop_r:
         return CfgMopSnapshot(t=t, size=size, reg=mop.r, kind=kind)
     if t == ida_hexrays.mop_b:

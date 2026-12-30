@@ -17,6 +17,8 @@ See:
 
 from __future__ import annotations
 
+from d810.analyses.control_flow.rewrite_lockstep import LockstepResult
+from d810.analyses.value_flow.observation import FactObservation
 from d810.core import logging
 
 from d810.core.observability import (
@@ -38,9 +40,13 @@ from d810.core.observability_models import (
     BlockSnapshot as BlockSnapshot,
     InstructionSnapshot as InstructionSnapshot,
 )
+from d810.core.observability_preanalysis import (
+    observe_fact_observations_for_latest_snapshot,
+)
 from d810.hexrays.mba_serializer import (
     mba_to_block_snapshots as mba_to_block_snapshots,
 )
+from d810.transforms.cfg_transaction import TransactionAttemptId
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -144,7 +150,6 @@ def observe_unflatten_authority_phase(
     try:
         if not _has_subscribers(FactObservationsForLatestSnapshot):
             return
-        from d810.analyses.value_flow.observation import FactObservation
         from d810.transforms.unflatten_authority.model import (
             UnflattenAuthorityVerdict,
         )
@@ -182,13 +187,46 @@ def observe_unflatten_authority_phase(
             func_ea = getattr(mba, "entry_ea", None)
         if func_ea is None:
             raise ValueError("authority phase lacks a canonical function EA")
-        from d810.core.observability_preanalysis import (
-            observe_fact_observations_for_latest_snapshot,
-        )
-
         observe_fact_observations_for_latest_snapshot(int(func_ea), (observation,))
     except Exception:
         _LOGGER.exception("unflatten authority diagnostics failed")
+
+
+def observe_rewrite_comparison(
+    *,
+    func_ea: int,
+    maturity: str,
+    phase: str,
+    result: LockstepResult,
+    attempt: TransactionAttemptId,
+) -> None:
+    """Record how a rewrite compared with the original, when subscribed."""
+    if not _has_subscribers(FactObservationsForLatestSnapshot):
+        return
+    observe_fact_observations_for_latest_snapshot(
+        int(func_ea),
+        (
+            FactObservation(
+                fact_id=f"rewrite-comparison:{phase}:attempt:{attempt.attempt_id}",
+                kind="unflatten_rewrite_comparison",
+                semantic_key=f"plan:{attempt.plan_id}",
+                maturity=str(maturity),
+                phase=phase,
+                confidence=1.0,
+                source_ea=int(func_ea),
+                payload={
+                    "phase": phase,
+                    "accepted": result.accepted,
+                    "comparable": result.comparable,
+                    "reason": result.reason,
+                    "visited": result.visited,
+                    "plan_id": attempt.plan_id,
+                    "attempt_id": attempt.attempt_id,
+                    "session_id": attempt.session_id,
+                },
+            ),
+        ),
+    )
 
 
 __all__ = [
@@ -198,6 +236,7 @@ __all__ = [
     # Request/response command API
     "diagnostics_enabled",
     "observe_optblock_callback_exception",
+    "observe_rewrite_comparison",
     "observe_unflatten_authority_phase",
     "request_capture_mba_snapshot",
     # Neutral models (kept here for callers that construct them)

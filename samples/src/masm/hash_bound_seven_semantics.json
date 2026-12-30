@@ -1106,6 +1106,13 @@
       "function": "sub_7FFB0DF992D0",
       "transitions": [
         {
+          "source_offset": "0x3B",
+          "state": "0x3F0818D4",
+          "target_offsets": [
+            "0xCC"
+          ]
+        },
+        {
           "source_offset": "0x89",
           "state": "0x7A524DE1",
           "target_offsets": [
@@ -1981,10 +1988,38 @@
           ]
         },
         {
+          "source_offset": "0xBD",
+          "state": "0x7595A4C4",
+          "target_offsets": [
+            "0x2213"
+          ]
+        },
+        {
+          "source_offset": "0x4D3",
+          "state": "0x48293DEE",
+          "target_offsets": [
+            "0x1405"
+          ]
+        },
+        {
+          "source_offset": "0xF58",
+          "state": "0x4672E6E7",
+          "target_offsets": [
+            "0x25F9"
+          ]
+        },
+        {
           "source_offset": "0x1249",
           "state": "0x36E27253",
           "target_offsets": [
             "0x10E"
+          ]
+        },
+        {
+          "source_offset": "0x13F0",
+          "state": "0x43D8866E",
+          "target_offsets": [
+            "0x1EF1"
           ]
         },
         {
@@ -2058,6 +2093,27 @@
           ]
         },
         {
+          "source_offset": "0x4243",
+          "state": "0x7E1528D9",
+          "target_offsets": [
+            "0xE83"
+          ]
+        },
+        {
+          "source_offset": "0x469C",
+          "state": "0x7FAD452F",
+          "target_offsets": [
+            "0x2C72"
+          ]
+        },
+        {
+          "source_offset": "0x46B9",
+          "state": "0x7000B403",
+          "target_offsets": [
+            "0x48E"
+          ]
+        },
+        {
           "source_offset": "0x498E",
           "state": "0x1EFAE5FD",
           "target_offsets": [
@@ -2065,10 +2121,45 @@
           ]
         },
         {
+          "source_offset": "0x5753",
+          "state": "0x620A36F1",
+          "target_offsets": [
+            "0x10FA"
+          ]
+        },
+        {
           "source_offset": "0x59AC",
           "state": "0x0F33C382",
           "target_offsets": [
             "0x2ABF"
+          ]
+        },
+        {
+          "source_offset": "0x5DD5",
+          "state": "0x6409F340",
+          "target_offsets": [
+            "0x1EA0"
+          ]
+        },
+        {
+          "source_offset": "0x6235",
+          "state": "0x5D2A55D1",
+          "target_offsets": [
+            "0x2625"
+          ]
+        },
+        {
+          "source_offset": "0x63DD",
+          "state": "0x6F1F375D",
+          "target_offsets": [
+            "0x46D8"
+          ]
+        },
+        {
+          "source_offset": "0x6421",
+          "state": "0x63F6A4CB",
+          "target_offsets": [
+            "0x4757"
           ]
         },
         {
@@ -2086,6 +2177,13 @@
           ]
         },
         {
+          "source_offset": "0x6EE0",
+          "state": "0x5D0AFB86",
+          "target_offsets": [
+            "0xD07"
+          ]
+        },
+        {
           "source_offset": "0x6F30",
           "state": "0x2A7FEFB2",
           "target_offsets": [
@@ -2093,10 +2191,24 @@
           ]
         },
         {
+          "source_offset": "0x7180",
+          "state": "0x518AFB75",
+          "target_offsets": [
+            "0x676D"
+          ]
+        },
+        {
           "source_offset": "0x71DD",
           "state": "0x0FFEF9A5",
           "target_offsets": [
             "0x522"
+          ]
+        },
+        {
+          "source_offset": "0x721C",
+          "state": "0x42F151A1",
+          "target_offsets": [
+            "0x670E"
           ]
         },
         {
@@ -2114,10 +2226,45 @@
           ]
         },
         {
+          "source_offset": "0x7D8E",
+          "state": "0x6E44ACDD",
+          "target_offsets": [
+            "0xA92"
+          ]
+        },
+        {
+          "source_offset": "0x818A",
+          "state": "0x7215903F",
+          "target_offsets": [
+            "0x237D"
+          ]
+        },
+        {
           "source_offset": "0x86EA",
           "state": "0x38DA450A",
           "target_offsets": [
             "0x3958"
+          ]
+        },
+        {
+          "source_offset": "0x871A",
+          "state": "0x54186DA5",
+          "target_offsets": [
+            "0x1E89"
+          ]
+        },
+        {
+          "source_offset": "0x87BA",
+          "state": "0x45650D88",
+          "target_offsets": [
+            "0x869"
+          ]
+        },
+        {
+          "source_offset": "0x8FAA",
+          "state": "0x6F79CE6B",
+          "target_offsets": [
+            "0x2203"
           ]
         },
         {
