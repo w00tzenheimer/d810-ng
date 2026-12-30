@@ -64,6 +64,7 @@ LOOKAHEAD = 400
 _VALUE_NUMBER = re.compile(r"\{\d+(?:,\d+)*\}")
 _STACK_NAME = re.compile(r"%\w+(@\w+)?")
 _BLOCK_TARGET = re.compile(r"@\d+(?=$|[^\w.])")
+_CASE_TARGET = re.compile(r"=> \d+")
 _CONDITIONAL = (InsnKind.COND_JUMP, InsnKind.EQUALITY_JUMP)
 _BINARY_KINDS = {
     InsnKind.ADD: BinaryOp.ADD, InsnKind.SUB: BinaryOp.SUB,
@@ -229,6 +230,9 @@ def _facts(insn: InsnSnapshot) -> _Facts:
     text = _VALUE_NUMBER.sub("", insn.display_text)
     if insn.kind in _CONDITIONAL:
         text = _BLOCK_TARGET.sub("@", text)
+    elif insn.kind is InsnKind.TABLE_JUMP:
+        # The walk follows every case, and a rewrite may renumber its target.
+        text = _CASE_TARGET.sub("=>", text)
     return _Facts(
         text=" ".join(text.split()),
         reads=frozenset().union(*(_bytes_of(item) for item in evaluated)),

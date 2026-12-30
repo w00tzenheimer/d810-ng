@@ -189,6 +189,44 @@ def test_swapped_branch_targets_are_found() -> None:
     assert not walk_rewrite_in_lockstep(choose(1, 2), choose(2, 1)).accepted
 
 
+def _switch(cases: dict[int, str], *, first: int = 1) -> FlowGraph:
+    """Switch on the argument; each case calls a function in its own block."""
+
+    targets = {value: first + number for number, value in enumerate(cases)}
+    end = first + len(cases)
+    listed = ", ".join(f"{value} => {target}" for value, target in targets.items())
+    jump = InsnSnapshot(
+        opcode=-1, ea=0x1000, operands=(),
+        display_text=f"jtbl {show(ARGUMENT)}, {{{listed}, def => {end}}}",
+        l=ARGUMENT, kind=InsnKind.TABLE_JUMP,
+        r=MopSnapshot(kind=OperandKind.CASE_LIST, switch_cases=(
+            *(((value,), target) for value, target in targets.items()), ((), end),
+        )),
+    )
+    return graph({
+        0: ([jump], (*targets.values(), end)),
+        **{targets[value]: ([call(name)], (end,)) for value, name in cases.items()},
+        end: ([], ()),
+    })
+
+
+def test_switch_may_have_renumbered_targets() -> None:
+    result = walk_rewrite_in_lockstep(
+        _switch({3: "a", 4: "b"}), _switch({3: "a", 4: "b"}, first=11),
+    )
+    assert result.accepted, result.reason
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [{3: "b", 4: "a"}, {3: "a", 5: "b"}, {3: "a"}, {3: "a", 4: "b", 5: "c"}],
+    ids=["swapped", "other value", "lost case", "extra case"],
+)
+def test_changed_switch_is_found(cases: dict[int, str]) -> None:
+    original = _switch({3: "a", 4: "b"})
+    assert not walk_rewrite_in_lockstep(original, _switch(cases)).accepted
+
+
 def test_graph_without_the_edges_of_an_indirect_jump_is_not_comparable() -> None:
     original = graph({
         0: ([mov(num(1), STATE)], (1,)),
