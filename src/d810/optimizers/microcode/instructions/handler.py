@@ -312,6 +312,36 @@ class GenericPatternRule(InstructionOptimizationRule):
 T_Rule = typing.TypeVar("T_Rule", bound=InstructionOptimizationRule)
 
 
+def _inherits_hook(rule: object, name: str) -> bool:
+    """Return whether ``rule`` still uses the base rule's do-nothing hook."""
+    hook = getattr(rule, name, None)
+    return getattr(hook, "__func__", None) is getattr(
+        InstructionOptimizationRule, name
+    )
+
+
+def _can_hold_provider_state(rule: object) -> bool:
+    """Return whether finalizing ``rule`` can do anything.
+
+    Every rule inherits both provider hooks. The inherited finalizer only acts
+    on what the pending hook returns, and the inherited pending hook returns None.
+    """
+    if not callable(getattr(rule, "finalize_provider_observation", None)):
+        return False
+    return not (
+        _inherits_hook(rule, "finalize_provider_observation")
+        and _inherits_hook(rule, "pending_provider_observation")
+    )
+
+
+def _may_have_run_later_requests(rule: object) -> bool:
+    """Return False only if draining ``rule`` would return nothing."""
+    return bool(getattr(rule, "_run_later_requests", True)) or (
+        getattr(type(rule), "drain_run_later_requests", None)
+        is not InstructionOptimizationRule.drain_run_later_requests
+    )
+
+
 class _InsertionOrderedRuleSet(typing.Generic[T_Rule]):
     """Deduplicate rules without discarding their registration order."""
 
@@ -325,7 +355,7 @@ class _InsertionOrderedRuleSet(typing.Generic[T_Rule]):
         # Registration owns capability discovery. Re-register after adding a
         # provider hook to a previously non-provider rule. Do not retain bound
         # hooks: replacement/removal of an existing hook remains visible.
-        if callable(getattr(rule, "finalize_provider_observation", None)):
+        if _can_hold_provider_state(rule):
             self._provider_rules.setdefault(rule, None)
             if registered:
                 # Capability changes must not move this rule behind providers
@@ -344,6 +374,9 @@ class _InsertionOrderedRuleSet(typing.Generic[T_Rule]):
 
     def provider_rules(self) -> typing.Iterator[T_Rule]:
         return iter(self._provider_rules)
+
+    def is_provider(self, rule: T_Rule) -> bool:
+        return rule in self._provider_rules
 
     def clear(self) -> None:
         self._rules.clear()
@@ -655,7 +688,10 @@ class InstructionOptimizer(Registrant, typing.Generic[T_Rule]):
                     else:
                         new_ins = rule.check_and_replace(blk, ins)
                 finally:
-                    if self._run_later_callback is not None:
+                    if (
+                        self._run_later_callback is not None
+                        and _may_have_run_later_requests(rule)
+                    ):
                         self._run_later_callback(rule, self.cur_maturity)
                 if new_ins is not None:
                     self.last_matched_rule_name = rule_name
@@ -676,7 +712,8 @@ class InstructionOptimizer(Registrant, typing.Generic[T_Rule]):
                         observation_context_factory,
                     )
                     return new_ins
-                finalize(rule, accepted=False, reason="provider_terminal")
+                if self.rules.is_provider(rule):
+                    finalize(rule, accepted=False, reason="provider_terminal")
             except RuntimeError as e:
                 optimizer_logger.error(
                     "Runtime error during rule %s in maturity %s for instruction %s: %s",
