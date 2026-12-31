@@ -26,6 +26,7 @@ from d810.ir.flowgraph import (
     OperandKind,
 )
 from d810.ir.semantics import CallKind, ControlTransferKind, PredicateKind
+from d810.ir.shared_results import shared
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,15 +288,31 @@ def portable_graph_fingerprint(
     *,
     blocks: Mapping[int, BlockSnapshot] | None = None,
 ) -> str:
-    projection = portable_graph_projection(graph, blocks=blocks)
-    encoded = json.dumps(
-        _portable_value(projection), ensure_ascii=True,
-        sort_keys=True, separators=(",", ":"),
-    ).encode("utf-8")
-    return "sha256:" + hashlib.sha256(_FINGERPRINT_PREFIX + encoded).hexdigest()
+    if type(graph) is not FlowGraph:
+        raise TypeError("semantic graph requires FlowGraph")
+    return portable_graph_fingerprint_values(
+        graph.func_ea, graph.entry_serial,
+        graph.blocks if blocks is None else blocks,
+    )
 
 
 def portable_graph_fingerprint_values(
+    func_ea: int,
+    entry_serial: int,
+    blocks: Mapping[int, BlockSnapshot],
+) -> str:
+    owned = tuple(blocks.items())
+    return shared(
+        (
+            "graph fingerprint", func_ea, entry_serial,
+            tuple((serial, id(block)) for serial, block in owned),
+        ),
+        owned,
+        lambda: _fingerprint_values(func_ea, entry_serial, blocks),
+    )
+
+
+def _fingerprint_values(
     func_ea: int,
     entry_serial: int,
     blocks: Mapping[int, BlockSnapshot],

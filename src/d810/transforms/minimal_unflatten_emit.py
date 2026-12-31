@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 import re
+from types import MappingProxyType
 
 from d810.analyses.control_flow.branch_witness import (
     BranchWitnessAbstain,
@@ -234,6 +235,7 @@ from d810.ir.insn_projection import (
     project_instruction_effect_sites,
 )
 from d810.ir.semantics import ControlTransferKind, PredicateKind
+from d810.ir.shared_results import shared
 from d810.ir.storage_identity import StorageIdentity, StorageIdentityKind, storage_identity_from_mop_snapshot
 from d810.transforms.exit_path_liveness_policy import (
     block_defined_variables,
@@ -5903,9 +5905,23 @@ def _storage_bytes_overlap(
     )
 
 
-def _storage_live_in_bytes(flow_graph: FlowGraph) -> dict[int, set[tuple[str, int]]]:
-    """Compute byte-precise stack/register liveness for skipped prefixes."""
+def _storage_live_in_bytes(
+    flow_graph: FlowGraph,
+) -> Mapping[int, frozenset[tuple[str, int]]]:
+    """Return byte-precise stack/register liveness for skipped prefixes."""
 
+    return shared(
+        ("storage live-in", id(flow_graph)), flow_graph,
+        lambda: MappingProxyType({
+            serial: frozenset(live)
+            for serial, live in _compute_storage_live_in_bytes(flow_graph).items()
+        }),
+    )
+
+
+def _compute_storage_live_in_bytes(
+    flow_graph: FlowGraph,
+) -> dict[int, set[tuple[str, int]]]:
     # An unknown read may consume any represented storage byte. Expand it
     # before transfer rather than propagating an immortal wildcard: a definite
     # write must kill the prior value of that byte even if a later CALL reads
@@ -5990,9 +6006,11 @@ def _storage_live_in_bytes(flow_graph: FlowGraph) -> dict[int, set[tuple[str, in
         int(serial): set() for serial in flow_graph.blocks
     }
     changed = True
+    # Liveness flows backwards, so the last blocks settle first.
+    backwards = tuple(reversed(flow_graph.blocks.items()))
     while changed:
         changed = False
-        for serial, block in flow_graph.blocks.items():
+        for serial, block in backwards:
             current = int(serial)
             live_out: set[tuple[str, int]] = set()
             for successor in block.succs:

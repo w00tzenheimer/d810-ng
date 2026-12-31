@@ -22,9 +22,7 @@ they need.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Mapping
 from dataclasses import replace
 from types import MappingProxyType
 
@@ -54,6 +52,7 @@ from d810.ir.locations import (
     WeakStackSlot,
 )
 from d810.ir.semantics import ControlTransferKind, OperationKind
+from d810.ir.shared_results import shared
 from d810.ir.statements import Assignment, ConditionalBranch
 from d810.ir.value_refs import DefinitionRef
 from d810.ir.varnode import Space, Varnode, varnode_from_mop_snapshot
@@ -643,6 +642,12 @@ def project_instruction_sequence(insn: InsnSnapshot) -> tuple[Instruction, ...]:
     pure sub-expression is emitted as a temp-producing instruction before the
     parent, and the parent consumes only the root temp.
     """
+    return shared(
+        ("instruction projection", id(insn)), insn, lambda: _project_sequence(insn),
+    )
+
+
+def _project_sequence(insn: InsnSnapshot) -> tuple[Instruction, ...]:
     projector = _SequenceProjector(insn)
     projector.lower_sources_for(insn)
     parent = Instruction(
@@ -773,28 +778,6 @@ def instruction_references_stack_identity(
     return int(stack_offset) in tuple(int(ref) for ref in refs)
 
 
-_shared_projections: ContextVar[
-    dict[int, tuple[BlockSnapshot, tuple[Instruction, ...]]] | None
-] = ContextVar("d810_shared_projections", default=None)
-
-
-@contextmanager
-def shared_block_projections() -> Iterator[None]:
-    """Project each block snapshot once while several readers share a graph.
-
-    The results are dropped when the outermost scope ends: snapshots can own
-    live IDA objects, which must not outlive their function.
-    """
-    if _shared_projections.get() is not None:
-        yield
-        return
-    token = _shared_projections.set({})
-    try:
-        yield
-    finally:
-        _shared_projections.reset(token)
-
-
 class InstructionProjection:
     """Explicit projection of a block's Hex-Rays-shaped instruction snapshots
     onto the portable canonical ``Instruction`` stream.
@@ -812,14 +795,9 @@ class InstructionProjection:
     @classmethod
     def from_block(cls, block: BlockSnapshot) -> tuple[Instruction, ...]:
         """Canonical portable instruction stream for ``block``."""
-        shared = _shared_projections.get()
-        if shared is None:
-            return cls._project(block)
-        # The entry keeps ``block`` alive, so its id cannot be reused meanwhile.
-        entry = shared.get(id(block))
-        if entry is None:
-            entry = shared[id(block)] = (block, cls._project(block))
-        return entry[1]
+        return shared(
+            ("block projection", id(block)), block, lambda: cls._project(block),
+        )
 
     @staticmethod
     def _project(block: BlockSnapshot) -> tuple[Instruction, ...]:

@@ -46,6 +46,7 @@ from d810.ir.instructions import (
 )
 from d810.ir.locations import RegisterLocation, StackSlot, WeakStackSlot
 from d810.ir.semantics import CallKind, ControlTransferKind, PredicateKind
+from d810.ir.shared_results import shared_results
 from d810.ir.statements import Assignment, ConditionalBranch
 from d810.ir.value_refs import DefinitionRef
 from d810.ir.varnode import Space, Varnode
@@ -1260,9 +1261,9 @@ def test_blocks_are_projected_once_only_inside_a_shared_scope(monkeypatch):
         insn_snapshots=(_nested_sum(2),),
     )
 
-    with insn_projection.shared_block_projections():
+    with shared_results():
         first = InstructionProjection.from_block(block)
-        with insn_projection.shared_block_projections():
+        with shared_results():
             assert InstructionProjection.from_block(block) is first
         assert InstructionProjection.from_block(block) is first
     assert len(calls) == 1
