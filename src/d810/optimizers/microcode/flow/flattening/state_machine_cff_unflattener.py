@@ -123,7 +123,7 @@ from d810.backends.hexrays.evidence.machine_engines_capability import (
     HexRaysMachineRecoveryEnginesCapability,
 )
 from d810.capabilities.machine_engines import MachineRecoveryEnginesCapability
-from d810.backends.hexrays.lifter import lift_function
+from d810.backends.hexrays.lifter import RepeatedLifter
 from d810.backends.hexrays.mutation.backend import HexRaysMutationBackend
 from d810.backends.hexrays.native_cfg_state import HexRaysNativeEdgeStateProof
 from d810.capabilities.frontend_normalization import (
@@ -233,10 +233,9 @@ from d810.passes.state_machine_options import STATE_MACHINE_NATIVE_PASS_IDS
 from d810.passes.pass_pipeline import PipelineConfigError
 from d810.passes.unflatten.dispatcher_progress import (
     DispatcherProgressLedger,
+    FlowGraphSummary,
     UnchangedRoundMemo,
     UnflattenRoundInputs,
-    flowgraph_content,
-    flowgraph_content_fingerprint,
 )
 from d810.passes.unflatten.state_machine import LOWER_STATE_MACHINE_PLAN_METADATA
 from d810.families.state_machine_cff.pipeline import (
@@ -1323,6 +1322,8 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
         self._unflat_done_eas: set[int] = set()
         self._dispatcher_progress = DispatcherProgressLedger()
         self._unchanged_rounds = UnchangedRoundMemo()
+        self._lifter = RepeatedLifter()
+        self._graph_summary = FlowGraphSummary()
         self._project_config: dict[str, object] = {}
         self._last_config_v2_pass_ids: tuple[str, ...] = ()
         self._pass_scheduler = None
@@ -1344,6 +1345,8 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
         self._unflat_done_eas.clear()
         self._dispatcher_progress.reset_all()
         self._unchanged_rounds.reset_all()
+        self._lifter.reset()
+        self._graph_summary = FlowGraphSummary()
 
     def _reset_pass_manager_if_new_session(
         self,
@@ -2258,9 +2261,9 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
             )
         )
 
-        source = lift_function(mba, maturity=mba.maturity)
+        source = self._lifter.lift(mba)
         portable_maturity = ida_maturity_to_ir(int(mba.maturity))
-        graph_fingerprint = flowgraph_content_fingerprint(source.flow_graph)
+        graph_fingerprint = self._graph_summary.fingerprint(source.flow_graph)
         if self._dispatcher_progress.is_exhausted(
             func_ea,
             portable_maturity,
@@ -2564,7 +2567,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
             except Exception:  # noqa: BLE001 — without facts, run the round
                 return None
         try:
-            graph_content = flowgraph_content(flow_graph)
+            graph_content = self._graph_summary.content(flow_graph)
         except TypeError:
             return None
         evidence: tuple[object, ...] = ()
