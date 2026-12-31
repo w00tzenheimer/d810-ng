@@ -187,6 +187,7 @@ from d810.ir.block_identity import (
 )
 from d810.ir.flowgraph import BlockKind, FlowGraph
 from d810.ir.maturity import IRMaturity
+from d810.ir.shared_results import shared_results
 from d810.ir.storage_identity import StorageIdentity, StorageIdentityKind
 from d810.hexrays.observability import (
     diagnostics_enabled as _capture_diagnostics_enabled,
@@ -2206,6 +2207,7 @@ class StateMachineCffUnflattener(ComposedUnflatteningRule):
         # per-block optblock callback. ``optimize`` stays the optblock entrypoint.
         return self.run_state_machine_unflatten(self.mba)
 
+    @shared_results()
     def run_state_machine_unflatten(self, mba: "ida_hexrays.mba_t") -> int:
         """Run the family-routed state-machine unflatten pipeline on a live ``mba``.
 
