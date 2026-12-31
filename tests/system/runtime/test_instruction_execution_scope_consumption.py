@@ -412,7 +412,7 @@ def test_instruction_optimizer_scheduled_rule_bypasses_static_maturity():
         log_dir=Path("."),
     )
     rule = _ScheduledInstructionRule()
-    optimizer.rules = {rule}
+    optimizer.rules.add(rule)
     blk = SimpleNamespace(
         mba=SimpleNamespace(maturity=ida_hexrays.MMAT_GLBOPT2),
     )

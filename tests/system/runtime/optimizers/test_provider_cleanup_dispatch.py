@@ -1,6 +1,13 @@
 """Provider cleanup visits registered participants, not the pattern catalogue."""
 
-from d810.optimizers.microcode.instructions.handler import InstructionOptimizer
+import pytest
+
+from d810.ir.maturity import IRMaturity
+from d810.optimizers.microcode.instructions.handler import (
+    InstructionOptimizationRule,
+    InstructionOptimizer,
+    _may_have_run_later_requests,
+)
 
 
 class _PlainRule:
@@ -76,3 +83,46 @@ def test_late_provider_capability_preserves_original_rule_order():
     optimizer.rules.add(first)
     optimizer.clear_pending_provider_observation()
     assert order == ["first", "second"]
+
+
+class _DefaultHooksRule(InstructionOptimizationRule):
+    def check_and_replace(self, blk, ins):
+        return None
+
+
+class _PendingHookRule(_DefaultHooksRule):
+    def pending_provider_observation(self):
+        return None
+
+
+class _FinalizeHookRule(_DefaultHooksRule):
+    def finalize_provider_observation(self, context, *, accepted, reason):
+        return None
+
+
+class _OwnDrainRule(_DefaultHooksRule):
+    def drain_run_later_requests(self):
+        return ()
+
+
+@pytest.mark.parametrize(
+    ("rule_class", "is_provider"),
+    ((_DefaultHooksRule, False), (_PendingHookRule, True), (_FinalizeHookRule, True)),
+)
+def test_a_rule_is_a_provider_only_if_it_overrides_a_hook(rule_class, is_provider):
+    optimizer = _optimizer()
+    rule = rule_class()
+    optimizer.rules.add(rule)
+    assert optimizer.rules.is_provider(rule) is is_provider
+    assert optimizer.has_provider_state() is is_provider
+
+
+def test_run_later_is_reported_only_when_a_rule_may_have_asked():
+    rule = _DefaultHooksRule()
+    assert not _may_have_run_later_requests(rule)
+    rule.run_later(IRMaturity.GLOBAL_ANALYZED)
+    assert _may_have_run_later_requests(rule)
+    rule.drain_run_later_requests()
+    assert not _may_have_run_later_requests(rule)
+    assert _may_have_run_later_requests(_OwnDrainRule())
+    assert _may_have_run_later_requests(_PlainRule())
