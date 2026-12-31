@@ -687,3 +687,64 @@ def test_pair_that_cannot_be_read_is_refused(pair: MopSnapshot) -> None:
     for instruction in (call("use", pair), mov(var(0x100, 8), pair)):
         side = straight(instruction)
         assert not walk_rewrite_in_lockstep(side, side).accepted
+
+
+def _state(left, right=None, different=()):
+    point = rewrite_lockstep._Point(0, 0)
+    return rewrite_lockstep._State(
+        point, point, dict(left), dict(right or {}), set(different),
+    )
+
+
+@pytest.mark.parametrize("changed", ["original", "copy"])
+def test_changing_a_state_leaves_its_copy_alone(changed):
+    first = _state({1: 5}, {2: 6}, {3})
+    second = first.copy()
+    target, other = (first, second) if changed == "original" else (second, first)
+
+    target.unshare()
+    target.left[1] = 7
+    target.right.clear()
+    target.different.add(4)
+    target.conditions[1] = None
+
+    assert (other.left, other.right, other.different, other.conditions) == (
+        {1: 5}, {2: 6}, {3}, {},
+    )
+
+
+def test_a_remembered_mismatch_does_not_hide_a_later_match():
+    known = _state({1: 5, 2: 6})
+
+    assert not rewrite_lockstep._covers(known, _state({1: 5, 2: 7}))
+    assert known.telling == 2
+    assert not rewrite_lockstep._covers(known, _state({1: 5}))
+    assert not rewrite_lockstep._covers(known, _state({1: 4, 2: 6}))
+    assert rewrite_lockstep._covers(known, _state({1: 5, 2: 6, 3: 0}))
+
+
+def test_joining_through_an_earlier_join_gives_the_same_state():
+    items = [
+        _state({1: 1, 2: 2, 3: 3, 4: 4}, {1: 1, 5: 5}, {7}),
+        _state({1: 1, 2: 2, 3: 0, 4: 4}, {1: 1, 5: 5}, {8}),
+    ]
+    earlier, merged = rewrite_lockstep._join(items[0], [items[1]])
+    earlier.merged = merged
+    state = _state({1: 1, 3: 3, 4: 4}, {1: 1}, {9})
+
+    joined, included = rewrite_lockstep._join(state, [*items, earlier])
+
+    assert (joined.left, joined.right, joined.different) == (
+        {1: 1, 4: 4}, {1: 1}, {7, 8, 9},
+    )
+    assert included == {id(items[0]), id(items[1]), id(earlier)}
+    assert state.left == {1: 1, 3: 3, 4: 4}
+
+
+def test_register_and_stack_bytes_with_the_same_number_differ():
+    register = MopSnapshot(kind=OperandKind.REGISTER, reg=8, size=4)
+    stack = MopSnapshot(kind=OperandKind.STACK, stkoff=8, size=4)
+
+    assert not (
+        rewrite_lockstep._bytes_of(register) & rewrite_lockstep._bytes_of(stack)
+    )
