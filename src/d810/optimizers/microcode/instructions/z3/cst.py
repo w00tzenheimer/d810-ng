@@ -14,6 +14,29 @@ from d810.hexrays.ir.number_operand import safe_make_number
 logger = getLogger(__name__)
 
 
+def may_have_operations(instruction: ida_hexrays.minsn_t, minimum: int) -> bool:
+    """Return False only if ``instruction`` nests fewer than ``minimum`` operations.
+
+    Every operation in an instruction's tree is the instruction itself or one
+    nested in its operands, so counting those is an upper bound that needs no
+    tree. Call arguments are not counted: their presence returns True.
+    """
+    remaining = minimum
+    pending = [instruction]
+    while pending:
+        remaining -= 1
+        if remaining <= 0:
+            return True
+        current = pending.pop()
+        for operand in (current.l, current.r, current.d):
+            operand_type = operand.t
+            if operand_type == ida_hexrays.mop_d:
+                pending.append(operand.d)
+            elif operand_type == ida_hexrays.mop_f:
+                return True
+    return False
+
+
 class Z3ConstantOptimization(Z3Rule):
     DESCRIPTION = "Detect and replace obfuscated constants"
     PROOF_TRANSFORM_ID = "z-3-constant-optimization"
@@ -64,6 +87,10 @@ class Z3ConstantOptimization(Z3Rule):
     def _check_constant_candidate(
         self, instruction: ida_hexrays.minsn_t
     ) -> ida_hexrays.minsn_t | None:
+        # Most instructions are too small, and building a tree to learn that is
+        # far slower than counting.
+        if not may_have_operations(instruction, self.min_nb_opcode):
+            return None
         tmp = minsn_to_ast(instruction)
         if tmp is None:
             return None
