@@ -5,6 +5,8 @@ from __future__ import annotations
 import gc
 import weakref
 
+import pytest
+
 from d810.core.decompilation_session import DecompilationEvent
 from d810.core.observability_emulator import (
     CAUSE_HELPER_NOT_IMPLEMENTED,
@@ -447,6 +449,112 @@ def test_next_top_level_prolog_abandons_previous_structural_owner(monkeypatch) -
     event = _host_events(observed)[0]
     assert event.outcome.kind is HostDecompilationOutcomeKind.ABANDONED
     assert event.outcome.source == "next_prolog"
+
+
+def _prolog(coordinator: DecompilationLifecycleCoordinator, function_ea: int):
+    return coordinator.ensure_hexrays_session(
+        function_ea=function_ea,
+        database_identity="sample.i64",
+        callback_entry_ea=function_ea,
+    )
+
+
+def test_next_prolog_of_the_same_function_starts_a_new_session(monkeypatch) -> None:
+    """A script reads the result without the event that closes the session."""
+    observed: list[object] = []
+    monkeypatch.setattr(
+        "d810.manager.decompilation_lifecycle.emit_diagnostic", observed.append
+    )
+    coordinator = _coordinator(_Emitter())
+    first, _ = _prolog(coordinator, 0x401000)
+    coordinator.mark_structural_complete()
+
+    second, created = _prolog(coordinator, 0x401000)
+
+    assert created is True
+    assert second is not first
+    assert second.top_level_epoch == first.top_level_epoch + 1
+    assert coordinator.current_session(0x401000) is second
+    event = _host_events(observed)[0]
+    assert event.outcome.kind is HostDecompilationOutcomeKind.ABANDONED
+    assert event.outcome.source == "next_prolog"
+
+
+def test_redo_before_completion_keeps_the_session() -> None:
+    coordinator = _coordinator(_Emitter())
+    first, _ = _prolog(coordinator, 0x401000)
+
+    assert _prolog(coordinator, 0x401000) == (first, False)
+
+
+def test_late_callback_after_completion_keeps_the_session() -> None:
+    coordinator = _coordinator(_Emitter())
+    first, _ = _prolog(coordinator, 0x401000)
+    coordinator.mark_structural_complete()
+
+    assert coordinator.ensure_hexrays_session(
+        function_ea=0x401000, database_identity="sample.i64"
+    ) == (first, False)
+
+
+@pytest.mark.parametrize(
+    "restart_state",
+    ["has_pending_generated_restart", "has_exhausted_poison_restart"],
+)
+def test_restart_owned_by_the_manager_keeps_the_session(
+    monkeypatch, restart_state
+) -> None:
+    coordinator = _coordinator(_Emitter())
+    first, _ = _prolog(coordinator, 0x401000)
+    coordinator.mark_structural_complete()
+    monkeypatch.setattr(
+        type(first.native_preanalysis), restart_state, property(lambda _self: True)
+    )
+
+    assert _prolog(coordinator, 0x401000) == (first, False)
+
+
+def test_native_preanalysis_keeps_the_session() -> None:
+    coordinator = _coordinator(_Emitter())
+    first, _ = _prolog(coordinator, 0x401000)
+    coordinator.mark_structural_complete()
+    coordinator.begin_native_preanalysis(first)
+
+    session, created = _prolog(coordinator, 0x401000)
+
+    assert (session is first, created) == (True, False)
+
+
+def test_passes_of_a_driven_decompile_share_one_session() -> None:
+    coordinator = _coordinator(_Emitter())
+    earlier, _ = _prolog(coordinator, 0x401000)
+    coordinator.mark_structural_complete()
+
+    with coordinator.driving_decompile(0x401000, "sample.i64"):
+        assert coordinator.current_session(0x401000) is None
+        first, created = _prolog(coordinator, 0x401000)
+        assert (first is earlier, created) == (False, True)
+        coordinator.mark_structural_complete()
+        assert _prolog(coordinator, 0x401000) == (first, False)
+        with coordinator.driving_decompile(0x401000, "sample.i64"):
+            assert _prolog(coordinator, 0x401000) == (first, False)
+        assert _prolog(coordinator, 0x401000) == (first, False)
+        coordinator.mark_structural_complete()
+
+    session, created = _prolog(coordinator, 0x401000)
+    assert (session is first, created) == (False, True)
+
+
+def test_driven_decompile_releases_its_function_after_an_error() -> None:
+    coordinator = _coordinator(_Emitter())
+    with pytest.raises(RuntimeError, match="failed"):
+        with coordinator.driving_decompile(0x401000, "sample.i64"):
+            first, _ = _prolog(coordinator, 0x401000)
+            coordinator.mark_structural_complete()
+            raise RuntimeError("failed")
+
+    session, created = _prolog(coordinator, 0x401000)
+    assert (session is first, created) == (False, True)
 
 
 def test_nested_structural_callback_releases_borrowed_activation_only(monkeypatch) -> None:
