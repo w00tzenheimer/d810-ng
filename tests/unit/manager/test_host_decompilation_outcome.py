@@ -525,6 +525,38 @@ def test_native_preanalysis_keeps_the_session() -> None:
     assert (session is first, created) == (True, False)
 
 
+def test_passes_of_a_driven_decompile_share_one_session() -> None:
+    coordinator = _coordinator(_Emitter())
+    earlier, _ = _prolog(coordinator, 0x401000)
+    coordinator.mark_structural_complete()
+
+    with coordinator.driving_decompile(0x401000, "sample.i64"):
+        assert coordinator.current_session(0x401000) is None
+        first, created = _prolog(coordinator, 0x401000)
+        assert (first is earlier, created) == (False, True)
+        coordinator.mark_structural_complete()
+        assert _prolog(coordinator, 0x401000) == (first, False)
+        with coordinator.driving_decompile(0x401000, "sample.i64"):
+            assert _prolog(coordinator, 0x401000) == (first, False)
+        assert _prolog(coordinator, 0x401000) == (first, False)
+        coordinator.mark_structural_complete()
+
+    session, created = _prolog(coordinator, 0x401000)
+    assert (session is first, created) == (False, True)
+
+
+def test_driven_decompile_releases_its_function_after_an_error() -> None:
+    coordinator = _coordinator(_Emitter())
+    with pytest.raises(RuntimeError, match="failed"):
+        with coordinator.driving_decompile(0x401000, "sample.i64"):
+            first, _ = _prolog(coordinator, 0x401000)
+            coordinator.mark_structural_complete()
+            raise RuntimeError("failed")
+
+    session, created = _prolog(coordinator, 0x401000)
+    assert (session is first, created) == (False, True)
+
+
 def test_nested_structural_callback_releases_borrowed_activation_only(monkeypatch) -> None:
     observed: list[object] = []
     monkeypatch.setattr(

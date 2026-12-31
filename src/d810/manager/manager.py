@@ -1377,6 +1377,30 @@ class D810Manager:
         is disabled for ordinary interactive calls and requires an explicit
         headless opt-in.
         """
+        driving = getattr(
+            getattr(self, "decompilation_lifecycle", None), "driving_decompile", None
+        )
+        with (
+            driving(int(function_ea), self._database_identity)
+            if callable(driving)
+            else contextlib.nullcontext()
+        ):
+            return self._decompile_with_restarts(
+                function_ea,
+                decompile,
+                invalidate_cached_cfunc,
+                eager_native_preanalysis=eager_native_preanalysis,
+            )
+
+    def _decompile_with_restarts(
+        self,
+        function_ea: int,
+        decompile: typing.Callable[[], typing.Any],
+        invalidate_cached_cfunc: typing.Callable[[], None],
+        *,
+        eager_native_preanalysis: bool,
+    ) -> typing.Any:
+        """Decompile until no staged restart is left."""
         if (
             not getattr(self, "_started", False)
             or getattr(self, "decompilation_lifecycle", None) is None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import contextlib
 import hashlib
 import json
 from d810.analyses.control_flow.native_preanalysis_session import (
@@ -273,6 +274,8 @@ class DecompilationLifecycleCoordinator:
         init=False,
         repr=False,
     )
+    #: Functions the manager is decompiling now, possibly in several passes.
+    _driven_functions: set[int] = field(default_factory=set, init=False, repr=False)
     _epochs_by_identity: dict[tuple[int, str], int] = field(
         default_factory=dict,
         init=False,
@@ -818,6 +821,26 @@ class DecompilationLifecycleCoordinator:
         if activation.owns_session and activation.session.structural_complete:
             self.abandon_active_session(source=source)
 
+    @contextlib.contextmanager
+    def driving_decompile(
+        self, function_ea: int, database_identity: str
+    ) -> typing.Iterator[None]:
+        """Treat every decompile in this block as one pass over the function.
+
+        The manager may decompile a function several times for one request, and
+        each pass needs the evidence of the one before it.
+        """
+        function_ea = int(function_ea)
+        if function_ea in self._driven_functions:
+            yield
+            return
+        self._abandon_finished_decompile_of(function_ea, str(database_identity))
+        self._driven_functions.add(function_ea)
+        try:
+            yield
+        finally:
+            self._driven_functions.discard(function_ea)
+
     def _abandon_finished_decompile_of(
         self, function_ea: int, database_identity: str
     ) -> None:
@@ -827,7 +850,7 @@ class DecompilationLifecycleCoordinator:
         that decompiles and reads the result leaves its session open, and the
         next decompile must not inherit that session's budgets and attempts.
         """
-        if not self._active_sessions:
+        if not self._active_sessions or function_ea in self._driven_functions:
             return
         session = self._active_sessions[-1].session
         if (
