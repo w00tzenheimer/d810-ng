@@ -51,7 +51,10 @@ from d810.ir.semantics import PredicateKind, ValueOpKind
 
 __all__ = ["LockstepResult", "walk_rewrite_in_lockstep"]
 
-Byte = tuple[str, int]
+# A stack byte is its offset; a register byte is its number plus ``REGISTERS``.
+# Plain numbers, because the walk looks up millions of them.
+Byte = int
+REGISTERS = 1 << 40
 # One byte of the address of a local: its stack offset and the byte's position.
 AddressByte = tuple[int, int]
 Constants = dict[Byte, int | AddressByte]
@@ -121,8 +124,8 @@ class _Condition:
     @property
     def reads(self) -> frozenset[Byte]:
         return frozenset(
-            (space, start + index)
-            for space, start, size in (self.left, self.right) if space != "number"
+            start + index
+            for kind, start, size in (self.left, self.right) if kind == "variable"
             for index in range(size)
         )
 
@@ -144,21 +147,41 @@ class _State:
     conditions: dict[Byte, _Condition] = field(default_factory=dict)
     # Cached values of the deciding bytes, and how many bytes there were.
     decisive: tuple[int, tuple[object, ...]] = (-1, ())
+    # Whether another state may hold the same dictionaries and set.
+    shared: bool = False
+    # The byte in ``left`` that last ruled out ``_covers``; likely to do it again.
+    telling: Byte | None = None
+    # Identities of the recorded states that were merged into this one.
+    merged: frozenset[int] = frozenset()
 
     def copy(self) -> _State:
+        """Return a copy that shares its contents until ``unshare`` is called."""
+
+        self.shared = True
         return _State(
             self.original, self.rewritten,
-            dict(self.left), dict(self.right), set(self.different),
-            self.matched, self.compared, self.leftover, dict(self.conditions),
+            self.left, self.right, self.different,
+            self.matched, self.compared, self.leftover, self.conditions,
+            shared=True,
         )
+
+    def unshare(self) -> None:
+        """Prepare for changing the dictionaries or the set in place."""
+
+        if self.shared:
+            self.left = dict(self.left)
+            self.right = dict(self.right)
+            self.different = set(self.different)
+            self.conditions = dict(self.conditions)
+            self.shared = False
 
 
 def _bytes_of(operand: MopSnapshot) -> frozenset[Byte]:
     size = max(1, operand.size)
     if operand.kind is OperandKind.REGISTER and operand.reg is not None:
-        return frozenset(("reg", operand.reg + i) for i in range(size))
+        return frozenset(range(REGISTERS + operand.reg, REGISTERS + operand.reg + size))
     if operand.kind is OperandKind.STACK and operand.stkoff is not None:
-        return frozenset(("stack", operand.stkoff + i) for i in range(size))
+        return frozenset(range(operand.stkoff, operand.stkoff + size))
     return frozenset()
 
 
@@ -274,13 +297,14 @@ def _uses_one_variable(insn: InsnSnapshot) -> bool:
 
 
 def _load_constant(bytes_: Constants, operand: MopSnapshot) -> int | None:
-    space, start = (
-        ("reg", operand.reg) if operand.kind is OperandKind.REGISTER
-        else ("stack", operand.stkoff)
-    )
+    start = operand.stkoff
+    if operand.kind is OperandKind.REGISTER:
+        start = None if operand.reg is None else REGISTERS + operand.reg
+    if start is None:
+        return None
     value = 0
     for index in range(operand.size):
-        byte = bytes_.get((space, start + index))
+        byte = bytes_.get(start + index)
         if not isinstance(byte, int):
             return None
         value |= byte << (8 * index)
@@ -319,13 +343,13 @@ def _plain_value(
     if operand.kind is OperandKind.NUMBER and operand.value is not None:
         return "number", _constant(operand, constants), operand.size
     if operand.kind is OperandKind.REGISTER and operand.reg is not None:
-        return "reg", operand.reg, operand.size
+        return "variable", REGISTERS + operand.reg, operand.size
     if operand.kind is OperandKind.STACK and operand.stkoff is not None:
-        return "stack", operand.stkoff, operand.size
+        return "variable", operand.stkoff, operand.size
     if operand.kind is OperandKind.SUBINSN and operand.sub_kind is InsnKind.LOAD:
         address = _stack_address(operand.sub_r, constants)
         if address is not None:
-            return "stack", address, operand.size
+            return "variable", address, operand.size
     return None
 
 
@@ -489,7 +513,7 @@ class _Lockstep:
     ) -> None:
         self.spoiled = spoiled_registers
         self.results: frozenset[Byte] = frozenset(
-            ("reg", item) for item in result_registers
+            REGISTERS + item for item in result_registers
         )
         self.original = _Side(original)
         self.rewritten = _Side(rewritten)
@@ -532,7 +556,7 @@ class _Lockstep:
                 (item for item in accessed | starts if item > start),
                 default=start + 256,
             )
-            result.update(("stack", item) for item in range(start, limit))
+            result.update(range(start, limit))
         return frozenset(result)
 
     def _apply(
@@ -555,7 +579,7 @@ class _Lockstep:
         if address is not None:
             stored = _constant(insn.l, constants)
             for index in range(insn.l.size):
-                byte = ("stack", address + index)
+                byte = address + index
                 if stored is None:
                     constants.pop(byte, None)
                 else:
@@ -567,7 +591,7 @@ class _Lockstep:
                 ):
                     del constants[byte]
         written: dict[Byte, int | AddressByte | None] = {}
-        base = min((item[1] for item in facts.writes), default=0)
+        base = min(facts.writes, default=0)
         pointer = (
             _stack_address(insn.l, constants)
             if whole and insn.kind is InsnKind.MOV
@@ -575,7 +599,7 @@ class _Lockstep:
             else None
         )
         for byte in facts.writes:
-            index = byte[1] - base
+            index = byte - base
             if pointer is not None:
                 written[byte] = (pointer, index)
             else:
@@ -591,8 +615,8 @@ class _Lockstep:
     def _spoils(self, byte: Byte) -> bool:
         """Whether a call may change the register ``byte``."""
 
-        return byte[0] == "reg" and (
-            self.spoiled is None or byte[1] in self.spoiled
+        return byte >= REGISTERS and (
+            self.spoiled is None or byte - REGISTERS in self.spoiled
         )
 
     def _result_differs(self, state: _State) -> bool:
@@ -667,9 +691,7 @@ class _Lockstep:
             )
             changed |= (
                 self.reachable_by_pointer if address is None
-                else frozenset(
-                    ("stack", address + index) for index in range(insn.l.size)
-                )
+                else frozenset(range(address, address + insn.l.size))
             )
         for byte, condition in list(state.conditions.items()):
             used = condition.reads | {byte}
@@ -694,11 +716,12 @@ class _Lockstep:
             return None
         test = _condition(own, state.left)
         if (
-            test is None or test.right != ("number", 0, 1) or test.left[2] != 1
+            test is None or test.right != ("number", 0, 1)
+            or test.left[0] != "variable" or test.left[2] != 1
             or test.predicate not in (PredicateKind.EQ, PredicateKind.NE)
         ):
             return None
-        stored = state.conditions.get(test.left[:2])
+        stored = state.conditions.get(test.left[1])
         if (
             stored is None or stored != _condition(other, state.right)
             or stored.reads & state.different
@@ -718,9 +741,9 @@ class _Lockstep:
     def _one_sided(self, state: _State, side: _Side, point: _Point) -> _Point | None:
         """Step over an instruction that only one side performs, if allowed."""
 
-        constants = state.left if side is self.original else state.right
         insn, facts = side.insn(point), side.facts(point)
         if insn.kind in _BRANCHES:
+            constants = state.left if side is self.original else state.right
             target = None if facts.effect else side.decided(point, constants)
             if target is not None:
                 self.deciding.update(dict.fromkeys(sorted(facts.reads)))
@@ -729,6 +752,8 @@ class _Lockstep:
             return None if target is None else _Point(target, 0)
         if facts.effect or not facts.writes:
             return None
+        state.unshare()
+        constants = state.left if side is self.original else state.right
         compared = _condition(insn, constants)
         self._apply(side, point, constants)
         if side is self.original:
@@ -786,6 +811,7 @@ class _Lockstep:
                 item.rewritten = _Point(other[label], 0)
                 following.append(item)
             return following
+        state.unshare()
         compared = _condition(insn, state.left)
         self._apply(self.original, left, state.left)
         self._track_result(state, left)
@@ -932,14 +958,17 @@ def walk_rewrite_in_lockstep(
                 (number for number, item in known if _covers(item, state)), None,
             )
             if node is None:
+                merged: frozenset[int] = frozenset()
                 if len(known) >= MAX_PATH_VARIANTS:
-                    state = _join([
-                        *lockstep._similar(state, [item for _, item in known]),
+                    state, merged = _join(
                         state,
-                    ])
+                        lockstep._similar(state, [item for _, item in known]),
+                    )
                 visited += 1
                 node = visited
-                known.append((node, state.copy()))
+                recorded = state.copy()
+                recorded.merged = merged
+                known.append((node, recorded))
                 queue.extend((node, item) for item in lockstep.advance(state))
             if not matched:
                 idle.setdefault(source, []).append(node)
@@ -983,23 +1012,50 @@ def _has_cycle(edges: dict[int, list[int]]) -> bool:
 def _covers(known: _State, state: _State) -> bool:
     """Whether everything assumed at ``known`` also holds in ``state``."""
 
-    return (
-        state.different <= known.different
-        and state.leftover >= known.leftover
+    telling = known.telling
+    if telling is not None and state.left.get(telling) != known.left[telling]:
+        return False
+    if not (
+        state.leftover >= known.leftover
         and state.compared >= known.compared
+        and state.different <= known.different
         and known.conditions.items() <= state.conditions.items()
-        and known.left.items() <= state.left.items()
-        and known.right.items() <= state.right.items()
-    )
+    ):
+        return False
+    if not known.left.items() <= state.left.items():
+        known.telling = next(
+            byte for byte, value in reversed(known.left.items())
+            if state.left.get(byte) != value
+        )
+        return False
+    return known.right.items() <= state.right.items()
 
 
-def _join(states: list[_State]) -> _State:
-    first = states[0].copy()
-    for state in states[1:]:
-        first.left = dict(first.left.items() & state.left.items())
-        first.right = dict(first.right.items() & state.right.items())
-        first.different |= state.different
-        first.leftover &= state.leftover
-        first.compared &= state.compared
-        first.conditions = dict(first.conditions.items() & state.conditions.items())
-    return first
+def _common(first: dict, second: dict) -> dict:
+    """Return the entries that both dictionaries have.  No value is ``None``."""
+
+    if first is second:
+        return first
+    return {key: value for key, value in first.items() if second.get(key) == value}
+
+
+def _join(state: _State, known: list[_State]) -> tuple[_State, frozenset[int]]:
+    """Merge ``state`` with recorded states; also return which ones it includes.
+
+    The newest go first: they often include most of the older ones already.
+    """
+
+    joined = state.copy()
+    included: set[int] = set()
+    for item in reversed(known):
+        if id(item) in included:
+            continue
+        joined.left = _common(joined.left, item.left)
+        joined.right = _common(joined.right, item.right)
+        joined.different = joined.different | item.different
+        joined.leftover &= item.leftover
+        joined.compared &= item.compared
+        joined.conditions = _common(joined.conditions, item.conditions)
+        included.add(id(item))
+        included |= item.merged
+    return joined, frozenset(included)
