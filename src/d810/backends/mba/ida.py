@@ -2532,6 +2532,11 @@ class IDAPatternAdapter:
                 mop, bits, blk, instruction
             ),
         )
+        setattr(
+            self.rule,
+            "_runtime_unsigned_upper_bound",
+            self._eval_runtime_unsigned_upper_bound,
+        )
 
     def bind_structural_match_context(self, blk, instruction) -> None:
         """Bind an explicit structural attempt, retaining AST only for capture."""
@@ -2554,6 +2559,11 @@ class IDAPatternAdapter:
                 mop, bits, blk, instruction
             ),
         )
+        setattr(
+            self.rule,
+            "_runtime_unsigned_upper_bound",
+            self._eval_runtime_unsigned_upper_bound,
+        )
 
     def clear_match_context(self) -> None:
         """Clear live match-site state after a pattern-storage rule attempt."""
@@ -2564,6 +2574,7 @@ class IDAPatternAdapter:
                 setattr(self.rule, "_current_blk", None)
                 setattr(self.rule, "_current_ins", None)
                 setattr(self.rule, "_runtime_constant_evaluator", None)
+                setattr(self.rule, "_runtime_unsigned_upper_bound", None)
             finally:
                 self._attempt_started = None
                 self._attempt_destination_size = None
@@ -2587,6 +2598,62 @@ class IDAPatternAdapter:
             return eval_mop(mop, bits, blk=blk, ins=instruction)
         except Exception:
             return None
+
+    @classmethod
+    def _eval_runtime_unsigned_upper_bound(
+        cls, mop, max_depth: int = 8
+    ) -> int | None:
+        """Compute a sound unsigned upper bound for a live ``mop_t``."""
+        if mop is None or max_depth < 0:
+            return None
+        if hasattr(mop, "to_mop"):
+            try:
+                mop = mop.to_mop()
+            except Exception:
+                return None
+        size = int(getattr(mop, "size", 0) or 0)
+        if size <= 0 or size > 8:
+            return None
+        full_mask = (1 << (size * 8)) - 1
+        mop_t = getattr(mop, "t", None)
+        if mop_t == ida_hexrays.mop_n and getattr(mop, "nnn", None) is not None:
+            return int(mop.nnn.value) & full_mask
+        if mop_t == ida_hexrays.mop_d and getattr(mop, "d", None) is not None:
+            sub = mop.d
+            op = sub.opcode
+            if op == ida_hexrays.m_xdu and sub.l is not None:
+                child_ub = cls._eval_runtime_unsigned_upper_bound(sub.l, max_depth - 1)
+                return full_mask if child_ub is None else min(child_ub, full_mask)
+            if op == ida_hexrays.m_add and sub.l is not None and sub.r is not None:
+                left_ub = cls._eval_runtime_unsigned_upper_bound(sub.l, max_depth - 1)
+                right_ub = cls._eval_runtime_unsigned_upper_bound(sub.r, max_depth - 1)
+                if (
+                    left_ub is not None
+                    and right_ub is not None
+                    and left_ub + right_ub <= full_mask
+                ):
+                    return left_ub + right_ub
+                return full_mask
+            if op == ida_hexrays.m_and and sub.l is not None and sub.r is not None:
+                left_ub = cls._eval_runtime_unsigned_upper_bound(sub.l, max_depth - 1)
+                right_ub = cls._eval_runtime_unsigned_upper_bound(sub.r, max_depth - 1)
+                if left_ub is not None and right_ub is not None:
+                    return min(left_ub, right_ub)
+                return full_mask
+            if (
+                op == ida_hexrays.m_shr
+                and sub.l is not None
+                and sub.r is not None
+                and sub.r.t == ida_hexrays.mop_n
+                and getattr(sub.r, "nnn", None) is not None
+            ):
+                left_ub = cls._eval_runtime_unsigned_upper_bound(sub.l, max_depth - 1)
+                shift = int(sub.r.nnn.value)
+                if left_ub is not None and 0 <= shift < size * 8:
+                    return left_ub >> shift
+                return full_mask
+            return full_mask
+        return full_mask
 
     def check_pattern_and_replace(self, candidate_pattern, test_ast) -> Optional[Any]:
         """Check if this rule matches a pattern and return a replacement.
