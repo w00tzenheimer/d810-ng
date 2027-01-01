@@ -8,33 +8,67 @@ from d810.hexrays.ir.minsn_utils import minsn_to_ast
 from d810.backends.ast.z3 import Z3MopProver
 from d810.core.z3_proof import Z3ProofStatus
 from d810.hexrays.utils.hexrays_formatters import format_minsn_t
+from d810.hexrays.utils.hexrays_helpers import MBA_RELATED_OPCODES, OPCODES_INFO
 from d810.optimizers.microcode.instructions.z3.handler import Z3Rule
 from d810.hexrays.ir.number_operand import safe_make_number
 
 logger = getLogger(__name__)
 
+# Source operands of every operation a tree models; anything else is one leaf.
+_SOURCE_OPERANDS = {
+    opcode: 2 if OPCODES_INFO[opcode]["nb_operands"] >= 2 else 1
+    for opcode in MBA_RELATED_OPCODES
+}
 
-def may_have_operations(instruction: ida_hexrays.minsn_t, minimum: int) -> bool:
-    """Return False only if ``instruction`` nests fewer than ``minimum`` operations.
 
-    Every operation in an instruction's tree is the instruction itself or one
-    nested in its operands, so counting those is an upper bound that needs no
-    tree. Call arguments are not counted: their presence returns True.
+def _certainly_different(first: ida_hexrays.mop_t, second: ida_hexrays.mop_t) -> bool:
+    """Return True only if the two operands can never share one tree leaf."""
+    if first.t != second.t:
+        return True
+    if first.t == ida_hexrays.mop_r:
+        return first.r != second.r
+    if first.t == ida_hexrays.mop_S:
+        return first.s.off != second.s.off
+    return False
+
+
+def may_be_constant(
+    instruction: ida_hexrays.minsn_t, min_operations: int, min_constants: int
+) -> bool:
+    """Return False only if the tree of ``instruction`` would be rejected.
+
+    The rule accepts a tree with at most one variable, ``min_operations``
+    operations and ``min_constants`` constants. Counting the nested instructions
+    and number operands gives upper bounds for the last two, and two operands
+    that are certainly different are two variables. None of this needs the tree,
+    which is far slower to build. Call arguments are not examined: their
+    presence returns True.
     """
-    remaining = minimum
-    pending = [instruction]
+    operations = 0
+    constants = 0
+    variable = None
+    # Operands are certain to be in the tree only below operations it models.
+    pending = [(instruction, True)]
     while pending:
-        remaining -= 1
-        if remaining <= 0:
-            return True
-        current = pending.pop()
-        for operand in (current.l, current.r, current.d):
+        current, in_tree = pending.pop()
+        operations += 1
+        sources = _SOURCE_OPERANDS.get(current.opcode, 0) if in_tree else 0
+        for position, operand in enumerate((current.l, current.r, current.d)):
             operand_type = operand.t
+            if operand_type == ida_hexrays.mop_z:
+                continue
             if operand_type == ida_hexrays.mop_d:
-                pending.append(operand.d)
+                pending.append((operand.d, position < sources))
+            elif operand_type == ida_hexrays.mop_n:
+                constants += 1
             elif operand_type == ida_hexrays.mop_f:
                 return True
-    return False
+            elif position < sources:
+                if variable is None:
+                    variable = operand
+                elif _certainly_different(variable, operand):
+                    return False
+    return operations >= min_operations and constants >= min_constants
 
 
 class Z3ConstantOptimization(Z3Rule):
@@ -87,9 +121,9 @@ class Z3ConstantOptimization(Z3Rule):
     def _check_constant_candidate(
         self, instruction: ida_hexrays.minsn_t
     ) -> ida_hexrays.minsn_t | None:
-        # Most instructions are too small, and building a tree to learn that is
-        # far slower than counting.
-        if not may_have_operations(instruction, self.min_nb_opcode):
+        # Most instructions cannot qualify, and building a tree to learn that is
+        # far slower than looking at the operands.
+        if not may_be_constant(instruction, self.min_nb_opcode, self.min_nb_constant):
             return None
         tmp = minsn_to_ast(instruction)
         if tmp is None:

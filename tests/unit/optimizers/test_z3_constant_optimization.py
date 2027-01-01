@@ -150,7 +150,7 @@ def test_z3_constant_candidate_uses_contextual_bounded_policy_and_fails_closed(
             minsn_t=object,
             mop_t=lambda: SimpleNamespace(size=4),
         ),
-        "may_have_operations": lambda instruction, minimum: True,
+        "may_be_constant": lambda instruction, operations, constants: True,
         "minsn_to_ast": lambda instruction: candidate,
         "logger": SimpleNamespace(
             debug_on=False,

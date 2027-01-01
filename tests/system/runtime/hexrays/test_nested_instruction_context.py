@@ -217,9 +217,9 @@ def test_z3_constant_override_accepts_nested_owner_context(monkeypatch) -> None:
 
     import d810.optimizers.microcode.instructions.z3.cst as cst
 
+    monkeypatch.setattr(cst, "may_be_constant", lambda *_args: True)
     monkeypatch.setattr(cst, "minsn_to_ast", lambda _instruction: None)
     rule = cst.Z3ConstantOptimization()
-    rule.min_nb_opcode = 1
     block = object()
     candidate = object()
     owner = object()
