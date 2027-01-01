@@ -2107,6 +2107,48 @@ def main(argv: list[str] | None = None) -> int:
     )
     add_output_argument(p_gate_audit)
 
+    p_obs_summary = sub.add_parser(
+        "obs-summary",
+        help=(
+            "Stream a normalized imported execution-observation JSONL recording "
+            "and emit diagnostic coverage / observed-value summaries without "
+            "touching optimizer lifecycle tables."
+        ),
+    )
+    p_obs_summary.add_argument(
+        "recording",
+        help="Path to a schema-v1 execution-observation JSONL file.",
+    )
+    p_obs_summary.add_argument(
+        "--context-id",
+        default=None,
+        help="Scope coverage and value frequencies to one execution context.",
+    )
+    p_obs_summary.add_argument(
+        "--register",
+        default=None,
+        help="Compute window-scoped register value frequencies (requires --context-id).",
+    )
+    p_obs_summary.add_argument(
+        "--start-index",
+        type=int,
+        default=None,
+        help="Inclusive start event_index for the summary window.",
+    )
+    p_obs_summary.add_argument(
+        "--end-index",
+        type=int,
+        default=None,
+        help="Inclusive end event_index for the summary window.",
+    )
+    p_obs_summary.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Emit machine-readable JSON instead of plain text.",
+    )
+    add_output_argument(p_obs_summary)
+
     from d810.diagnostics.dump_after import register_parser as _register_dump_after
     from d810.diagnostics.inspect_state_node import (
         register_parser as _register_inspect_state_node,
@@ -2216,6 +2258,27 @@ def main(argv: list[str] | None = None) -> int:
         )
         write_output(get_output(args), text, end="")
         return rc
+
+    # obs-summary streams imported execution observations offline; never opens
+    # or writes optimizer lifecycle tables.
+    if args.command == "obs-summary":
+        from d810.analyses.execution_observations import ObservationImportError
+        from d810.diagnostics.execution_observations import run_observation_summary
+
+        try:
+            text = run_observation_summary(
+                Path(args.recording),
+                context_id=args.context_id,
+                register_name=args.register,
+                start_index=args.start_index,
+                end_index=args.end_index,
+                as_json=args.json_output,
+            )
+        except (ObservationImportError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        write_output(get_output(args), text)
+        return 0
 
     # Open the inspected diag DB read-only and bind the peewee Models so
     # the ORM readers (query.py + the helpers below) target it; the
