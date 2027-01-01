@@ -261,6 +261,19 @@ def _route_configs() -> dict[str, dict[str, object] | None]:
                 {"pass_id": "mba-simplify", "options": {}},
             ]
         },
+        "m1_catalog": {
+            "pipeline_v2": [
+                {
+                    "pass_id": "mba-simplify",
+                    "options": {
+                        "transforms": [
+                            "packed-qword-scalar-projection",
+                            "add-hackers-delight-2",
+                        ]
+                    },
+                },
+            ]
+        },
         "egglog": {
             "pipeline_v2": [
                 {
@@ -419,7 +432,25 @@ def test_m0_packed_qword_and_conditional_baseline() -> None:
     json_path = _ARTIFACT_DIR / "baseline.json"
     json_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
 
-    # Sanity assertions: plain and catalog routes must be active and produce output.
+    # Sanity assertions: plain, catalog, and m1_catalog routes must be active.
     assert routes_report["plain"]["status"] == "ACTIVE"
     assert routes_report["catalog"]["status"] == "ACTIVE"
+    assert routes_report["m1_catalog"]["status"] == "ACTIVE"
     assert len(routes_report["plain"]["cases"]) == len(_M0_CASES)
+
+    # M1 positive cases must eliminate all SSE2 packed intrinsics when enabled.
+    m1_cases = routes_report["m1_catalog"]["cases"]
+    for pos_name in (
+        "m0_packed_qword_add",
+        "m0_packed_qword_sub",
+        "m0_packed_qword_xor",
+        "m0_packed_qword_mba_add",
+    ):
+        pseudo = m1_cases[pos_name]["pseudocode"]
+        assert "_mm_" not in pseudo, f"{pos_name} retained SSE2 intrinsics:\n{pseudo}"
+
+    # M1 negative control (live high lane) must remain completely untouched.
+    neg_pseudo = m1_cases["m0_packed_qword_high_lane_live"]["pseudocode"]
+    assert "_mm_unpacklo_epi64" in neg_pseudo
+    assert "_mm_add_epi64" in neg_pseudo
+    assert "_mm_srli_si128" in neg_pseudo

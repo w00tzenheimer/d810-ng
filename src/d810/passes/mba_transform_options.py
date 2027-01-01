@@ -33,6 +33,7 @@ _LIVE_IMPLEMENTATION_NAMES = (
     "ConstantCallResultFoldRule",
     "ExampleGuessingRule",
     "OrChain",
+    "PackedQwordScalarProjectionRule",
     "ReplaceMovHighContext",
     "ReplaceReadonlyAddressOfWithImmediate",
     "RotateHelperInlineRule",
@@ -62,6 +63,7 @@ _TRANSFORM_ID_OVERRIDES = {
     "Bnot_XorRule_1": "bnot-xor-demorgan-1",
     "FiniteZeroSetPredicateBlockRule": "finite-zero-set-predicate",
     "ModularProductNonzeroBlockRule": "modular-product-nonzero",
+    "PackedQwordScalarProjectionRule": "packed-qword-scalar-projection",
 }
 
 # The hook schedule must carry the concrete runtime class identities.  The

@@ -13,7 +13,11 @@ import ida_hexrays
 from d810.hexrays.hooks.optimization_suppression import (
     d810_optimization_is_suppressed,
 )
-from d810.mba.native_callback_lease import native_mba_callback_scope
+from d810.mba.emission_receipt import make_committer_strict_proof_validator
+from d810.mba.native_callback_lease import (
+    bind_active_native_mba_epoch,
+    native_mba_callback_scope,
+)
 
 from d810.core import getLogger, typing
 from d810.core.cymode import CythonMode
@@ -527,22 +531,44 @@ class LegacyInstructionRuleAdapter:
                 and callable(getattr(_callback_mba(context.block), "verify", None)),
             ),
         ))
-        proof = metadata.get("proof", metadata.get("proof_result"))
-        if (
-            proof is None
-            and context.capabilities.block_context_available
-            and getattr(manager, "generate_z3_code", False)
-        ):
-            try:
-                proof = build_z3_equivalence_proof(replacement, context.instruction)
-                if proof is not None:
-                    z3_file_logger.info(proof)
-            except KeyError:
-                pass
-        proof_required = bool(metadata.get(
-            "proof_required",
-            metadata.get("require_proof", getattr(pending_rule, "proof_required", False)),
-        ))
+        strict_emission_proof = bool(
+            getattr(pending_rule, "strict_emission_proof", False)
+            or metadata.get("strict_emission_proof", False)
+        )
+        proof: object | None = None
+        if strict_emission_proof:
+            consume_receipt = getattr(
+                pending_rule, "consume_strict_emission_receipt", None
+            )
+            if callable(consume_receipt):
+                try:
+                    proof = consume_receipt()
+                except Exception:
+                    proof = None
+            if proof is None:
+                proof = metadata.get("proof", metadata.get("proof_result"))
+            proof_required = True
+        else:
+            proof = metadata.get("proof", metadata.get("proof_result"))
+            if (
+                proof is None
+                and context.capabilities.block_context_available
+                and getattr(manager, "generate_z3_code", False)
+            ):
+                try:
+                    proof = build_z3_equivalence_proof(replacement, context.instruction)
+                    if proof is not None:
+                        z3_file_logger.info(proof)
+                except KeyError:
+                    pass
+            proof_required = bool(
+                metadata.get(
+                    "proof_required",
+                    metadata.get(
+                        "require_proof", getattr(pending_rule, "proof_required", False)
+                    ),
+                )
+            )
         func_ea = context.epoch.function_ea
         maturity = context.epoch.maturity
         history_key = _rewrite_history_key(
@@ -568,7 +594,8 @@ class LegacyInstructionRuleAdapter:
             may_mark_lists_dirty=may_mark,
             may_verify_mba=may_verify,
             optimize_solo=bool(metadata.get("optimize_solo", True)),
-            legacy_compatibility=True,
+            legacy_compatibility=not strict_emission_proof,
+            strict_emission_proof=strict_emission_proof,
             producer_rule_name=producer_rule_name,
             history_key=history_key,
             epoch_before=context.epoch,
@@ -1848,6 +1875,9 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
                 rewrite_history=getattr(self, "_rewrite_seen", None),
                 producer_cycle_quarantine=self._record_cycle_quarantine,
                 native_failure_quarantine=self._poison_instruction_generation,
+                strict_proof_validator=make_committer_strict_proof_validator(
+                    hash_minsn
+                ),
             )
             self._instruction_committer = committer
         return committer
@@ -2850,91 +2880,95 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
             else optimizers_override
         )
         context = self._instruction_commit_context_for(blk, ins)
+        previous_lease_epoch = bind_active_native_mba_epoch(context.epoch)
         quiet_attempts = getattr(self, "_quiet_attempts", None)
         if blk is None or maturity_override is not None:
             quiet_attempts = None
         if quiet_attempts is not None:
             quiet_attempts.enter((func_ea, maturity))
         instruction_key = None
-        for ins_optimizer in selected_optimizers:
-            self._last_optimizer_tried = ins_optimizer
-            receipt_rule_names = frozenset()
-            cycle_receipts = getattr(self, "_cycle_receipts", None)
-            receipts_by_input = cycle_receipts and cycle_receipts.get(
-                self._cycle_receipt_scope_key(
-                    func_ea=func_ea,
-                    ins_ea=site_key[2],
-                    optimizer=ins_optimizer,
+        try:
+            for ins_optimizer in selected_optimizers:
+                self._last_optimizer_tried = ins_optimizer
+                receipt_rule_names = frozenset()
+                cycle_receipts = getattr(self, "_cycle_receipts", None)
+                receipts_by_input = cycle_receipts and cycle_receipts.get(
+                    self._cycle_receipt_scope_key(
+                        func_ea=func_ea,
+                        ins_ea=site_key[2],
+                        optimizer=ins_optimizer,
+                    )
                 )
-            )
-            if receipts_by_input:
-                receipt_rule_names = frozenset(
-                    receipts_by_input.get(hash_minsn(ins, func_ea), ())
+                if receipts_by_input:
+                    receipt_rule_names = frozenset(
+                        receipts_by_input.get(hash_minsn(ins, func_ea), ())
+                    )
+                quarantined_rule_names = (
+                    maturity_quarantined_rule_names | receipt_rule_names
                 )
-            quarantined_rule_names = (
-                maturity_quarantined_rule_names | receipt_rule_names
-            )
-            set_quarantine = getattr(
-                ins_optimizer,
-                "set_cycle_quarantined_rule_names",
-                None,
-            )
-            if callable(set_quarantine):
-                set_quarantine(quarantined_rule_names)
-            self._set_residual_admission(ins_optimizer, residual_admitted)
-            optimizer_allowed_rule_names = self._allowed_rule_names_for_callback(
-                ins_optimizer,
-                allowed_rule_names,
-                blk,
-            )
-            get_optimized_instruction = ins_optimizer.get_optimized_instruction
-            supports_context = self._optimizer_supports_observation_context(
-                ins_optimizer, get_optimized_instruction
-            )
-            optimizer_kwargs = {
-                "contextual_anchor_ins": contextual_anchor_ins,
-                "allowed_rule_names": optimizer_allowed_rule_names,
-                "scheduled_rule_names": scheduled_rule_names,
-            }
-            if supports_context:
-                optimizer_kwargs["observation_context_factory"] = (
-                    self._observation_context_for_rule
+                set_quarantine = getattr(
+                    ins_optimizer,
+                    "set_cycle_quarantined_rule_names",
+                    None,
                 )
-            attempt_key = None
-            if quiet_attempts is not None and quiet_attempts.allows(
-                ins_optimizer, ins, maturity
-            ):
-                if instruction_key is None:
-                    instruction_key = (ins.opcode, ins.iprops, ins.dstr())
-                attempt_key = (
-                    id(ins_optimizer),
-                    self._optimizer_cycle_generation(ins_optimizer),
-                    instruction_key,
-                    optimizer_allowed_rule_names,
-                    scheduled_rule_names,
-                    quarantined_rule_names,
-                    residual_admitted,
+                if callable(set_quarantine):
+                    set_quarantine(quarantined_rule_names)
+                self._set_residual_admission(ins_optimizer, residual_admitted)
+                optimizer_allowed_rule_names = self._allowed_rule_names_for_callback(
+                    ins_optimizer,
+                    allowed_rule_names,
+                    blk,
                 )
-                if quiet_attempts.is_quiet(attempt_key):
+                get_optimized_instruction = ins_optimizer.get_optimized_instruction
+                supports_context = self._optimizer_supports_observation_context(
+                    ins_optimizer, get_optimized_instruction
+                )
+                optimizer_kwargs = {
+                    "contextual_anchor_ins": contextual_anchor_ins,
+                    "allowed_rule_names": optimizer_allowed_rule_names,
+                    "scheduled_rule_names": scheduled_rule_names,
+                }
+                if supports_context:
+                    optimizer_kwargs["observation_context_factory"] = (
+                        self._observation_context_for_rule
+                    )
+                attempt_key = None
+                if quiet_attempts is not None and quiet_attempts.allows(
+                    ins_optimizer, ins, maturity
+                ):
+                    if instruction_key is None:
+                        instruction_key = (ins.opcode, ins.iprops, ins.dstr())
+                    attempt_key = (
+                        id(ins_optimizer),
+                        self._optimizer_cycle_generation(ins_optimizer),
+                        instruction_key,
+                        optimizer_allowed_rule_names,
+                        scheduled_rule_names,
+                        quarantined_rule_names,
+                        residual_admitted,
+                    )
+                    if quiet_attempts.is_quiet(attempt_key):
+                        continue
+                    attempt_mark = quiet_attempts.mark()
+                new_ins = get_optimized_instruction(blk, ins, **optimizer_kwargs)
+                if new_ins is None:
+                    if attempt_key is not None:
+                        quiet_attempts.remember(attempt_key, attempt_mark)
                     continue
-                attempt_mark = quiet_attempts.mark()
-            new_ins = get_optimized_instruction(blk, ins, **optimizer_kwargs)
-            if new_ins is None:
-                if attempt_key is not None:
-                    quiet_attempts.remember(attempt_key, attempt_mark)
-                continue
 
-            rule_adapter = getattr(self, "_legacy_rule_adapter", None)
-            if rule_adapter is None:
-                rule_adapter = LegacyInstructionRuleAdapter(self)
-                self._legacy_rule_adapter = rule_adapter
-            candidate = rule_adapter.candidate(context, new_ins, ins_optimizer)
-            receipt = self._commit_legacy_candidate(context, candidate, ins_optimizer)
-            if receipt.committed:
-                return True
-            # One live callback has exactly one proposal decision.  Do not let
-            # a rejected writer fall through to another live writer.
-            return False
+                rule_adapter = getattr(self, "_legacy_rule_adapter", None)
+                if rule_adapter is None:
+                    rule_adapter = LegacyInstructionRuleAdapter(self)
+                    self._legacy_rule_adapter = rule_adapter
+                candidate = rule_adapter.candidate(context, new_ins, ins_optimizer)
+                receipt = self._commit_legacy_candidate(context, candidate, ins_optimizer)
+                if receipt.committed:
+                    return True
+                # One live callback has exactly one proposal decision.  Do not let
+                # a rejected writer fall through to another live writer.
+                return False
+        finally:
+            bind_active_native_mba_epoch(previous_lease_epoch)
 
         if analyze_on_abstain and blk is not None:
             self.analyzer.analyze(blk, ins)
