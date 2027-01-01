@@ -142,6 +142,7 @@ class HandlerTransitionsCollector:
         func_ea: int,
         provider_level: int,
         timestamp: float | None = None,
+        observation_summary_ref: Mapping[str, object] | None = None,
     ) -> PreanalysisResult:
         candidates: list[CandidateFlag] = []
         for row in report.rows:
@@ -155,23 +156,27 @@ class HandlerTransitionsCollector:
                     )
                 )
 
+        metrics: dict[str, object] = {
+            "handlers_total": report.summary.handlers_total,
+            "handlers_known": report.summary.known_count,
+            "handlers_conditional": report.summary.conditional_count,
+            "handlers_exit": report.summary.exit_count,
+            "handlers_unknown": report.summary.unknown_count,
+            "dispatcher_entry_serial": report.dispatcher_entry_serial,
+            "pre_header_serial": report.pre_header_serial,
+            "transition_report": transition_report_to_dict(report),
+        }
+        if isinstance(observation_summary_ref, Mapping) and observation_summary_ref:
+            metrics["observation_summary_ref"] = MappingProxyType(
+                dict(observation_summary_ref)
+            )
+
         return PreanalysisResult(
             collector_name=cls.name,
             func_ea=func_ea,
             provider_level=provider_level,
             timestamp=time.time() if timestamp is None else timestamp,
-            metrics=MappingProxyType(
-                {
-                    "handlers_total": report.summary.handlers_total,
-                    "handlers_known": report.summary.known_count,
-                    "handlers_conditional": report.summary.conditional_count,
-                    "handlers_exit": report.summary.exit_count,
-                    "handlers_unknown": report.summary.unknown_count,
-                    "dispatcher_entry_serial": report.dispatcher_entry_serial,
-                    "pre_header_serial": report.pre_header_serial,
-                    "transition_report": transition_report_to_dict(report),
-                }
-            ),
+            metrics=MappingProxyType(metrics),
             candidates=tuple(candidates),
         )
 
@@ -198,8 +203,11 @@ class HandlerTransitionsCollector:
                 candidates=(),
             )
 
+        metadata = self._get_metadata(target)
+        obs_ref = metadata.get("observation_summary_ref")
         return self.build_result_from_report(
             report,
             func_ea=context.func_ea,
             provider_level=context.provider_level,
+            observation_summary_ref=obs_ref if isinstance(obs_ref, Mapping) else None,
         )
