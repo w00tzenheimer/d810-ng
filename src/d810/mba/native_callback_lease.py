@@ -17,11 +17,12 @@ from d810.mba.extension_api import NativeMbaCandidateExpired
 @dataclass(slots=True)
 class NativeMbaCallbackLease:
     active: bool = True
+    epoch: object | None = None
 
 
-_CURRENT_NATIVE_MBA_LEASE: contextvars.ContextVar[
-    NativeMbaCallbackLease | None
-] = contextvars.ContextVar("d810_native_mba_callback_lease", default=None)
+_CURRENT_NATIVE_MBA_LEASE: contextvars.ContextVar[NativeMbaCallbackLease | None] = (
+    contextvars.ContextVar("d810_native_mba_callback_lease", default=None)
+)
 
 
 @contextlib.contextmanager
@@ -34,6 +35,7 @@ def native_mba_callback_scope() -> Iterator[None]:
         yield
     finally:
         lease.active = False
+        lease.epoch = None
         _CURRENT_NATIVE_MBA_LEASE.reset(token)
 
 
@@ -48,8 +50,20 @@ def active_native_mba_lease() -> NativeMbaCallbackLease:
     return lease
 
 
+def bind_active_native_mba_epoch(epoch: object | None) -> object | None:
+    """Bind the current callback epoch onto the active lease, returning previous."""
+
+    lease = _CURRENT_NATIVE_MBA_LEASE.get()
+    if lease is None or not lease.active:
+        return None
+    previous = lease.epoch
+    lease.epoch = epoch
+    return previous
+
+
 __all__ = [
     "NativeMbaCallbackLease",
     "active_native_mba_lease",
+    "bind_active_native_mba_epoch",
     "native_mba_callback_scope",
 ]

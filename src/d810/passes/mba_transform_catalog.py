@@ -153,6 +153,13 @@ _FAMILY_MEMBERSHIP: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        "analysis",
+        "Analysis and normalization",
+        "packed-qword",
+        "Packed qword projection",
+        ("packed-qword-scalar-projection",),
+    ),
+    (
         "predicates",
         "Predicates",
         "predicate-simplification",
@@ -261,6 +268,14 @@ _SPECIAL_TRANSFORM_METADATA = {
         "reference": "Native modular-product matcher with mandatory Z3 equivalence proof.",
         "verification": VerificationStatus.VERIFIED,
         "verification_reason": "Every emitted replacement is checked against the matched source predicate by Z3.",
+    },
+    "packed-qword-scalar-projection": {
+        "label": "Packed qword scalar projection",
+        "description": "Project verified low-64-bit packed-qword arithmetic/bitwise operations into scalar 64-bit microcode.",
+        "reference": "Bounded 128-bit lane-wise projection with host-verified Z3 emission receipt.",
+        "default_selected": False,
+        "verification": VerificationStatus.VERIFIED,
+        "verification_reason": "Every emitted 64-bit replacement is proved equivalent to the low 64-bit lane by Z3 before swap.",
     },
     "sub-complement-mask-hodur-1": {
         "description": "Collapse Hodur's complementary-mask MBA residual to subtraction.",
