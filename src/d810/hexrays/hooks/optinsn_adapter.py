@@ -2880,7 +2880,9 @@ class InstructionOptimizerManager(ida_hexrays.optinsn_t):
             else optimizers_override
         )
         context = self._instruction_commit_context_for(blk, ins)
-        previous_lease_epoch = bind_active_native_mba_epoch(context.epoch)
+        previous_lease_epoch = bind_active_native_mba_epoch(
+            getattr(context, "epoch", None)
+        )
         quiet_attempts = getattr(self, "_quiet_attempts", None)
         if blk is None or maturity_override is not None:
             quiet_attempts = None
