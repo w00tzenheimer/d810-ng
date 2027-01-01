@@ -14,6 +14,7 @@ from d810.mba.native_callback_lease import (
     bind_active_native_mba_epoch,
     native_mba_callback_scope,
 )
+from d810.passes.execution_stages import ExecutionPipeline
 from d810.passes.mba_simplify import MBA_SIMPLIFY_PASS_ID, build_mba_simplify_pass
 from d810.passes.mba_transform_catalog import (
     MBA_TRANSFORM_SPECS,
@@ -25,27 +26,48 @@ from d810.passes.pass_pipeline import PipelineConfig
 
 def test_packed_qword_transform_is_registered_and_opt_in() -> None:
     stages = {stage.stage_id: stage for stage in mba_transform_stages()}
-    assert "packed-qword-scalar-projection" in stages
-    assert (
-        stages["packed-qword-scalar-projection"].implementation_name
-        == "PackedQwordScalarProjectionRule"
-    )
-
     specs = {spec.transform_id: spec for spec in MBA_TRANSFORM_SPECS}
-    spec = specs["packed-qword-scalar-projection"]
-    assert spec.default_selected is False
+    defaults = set(mba_transform_editor_spec().default_options().get("transforms", ()))
 
-    defaults = mba_transform_editor_spec().default_options()
-    assert "packed-qword-scalar-projection" not in defaults.get("transforms", ())
-
-    compiled = build_mba_simplify_pass(
-        PipelineConfig(
-            pass_id=MBA_SIMPLIFY_PASS_ID,
-            options={"transforms": ["packed-qword-scalar-projection"]},
-        )
+    expected_opt_in = (
+        (
+            "packed-qword-scalar-projection",
+            "PackedQwordScalarProjectionRule",
+            ExecutionPipeline.INSTRUCTION,
+        ),
+        (
+            "packed-store-packuswb",
+            "PackedStorePackuswbRule",
+            ExecutionPipeline.INSTRUCTION,
+        ),
+        (
+            "paired-return-callsite",
+            "PairedReturnCallSiteBlockRule",
+            ExecutionPipeline.FLOW,
+        ),
+        (
+            "unsigned-magic-modulo-7",
+            "UnsignedMagicModulo7Rule",
+            ExecutionPipeline.INSTRUCTION,
+        ),
     )
-    assert compiled.transform_ids == ("packed-qword-scalar-projection",)
-    assert compiled.implementation_names == ("PackedQwordScalarProjectionRule",)
+
+    for transform_id, impl_name, expected_pipeline in expected_opt_in:
+        assert transform_id in stages
+        assert stages[transform_id].implementation_name == impl_name
+        assert stages[transform_id].pipeline is expected_pipeline
+        assert transform_id in specs
+        assert specs[transform_id].default_selected is False
+        assert transform_id not in defaults
+
+        compiled = build_mba_simplify_pass(
+            PipelineConfig(
+                pass_id=MBA_SIMPLIFY_PASS_ID,
+                options={"transforms": [transform_id]},
+            )
+        )
+        assert compiled.transform_ids == (transform_id,)
+        assert compiled.implementation_names == (impl_name,)
 
 
 def test_emission_receipt_module_stays_ida_free_and_lease_binds_epoch() -> None:

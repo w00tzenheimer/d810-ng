@@ -1923,6 +1923,10 @@ class D810State(metaclass=SingletonMeta):
         from d810.optimizers.microcode.instructions.analysis import (  # noqa: F401
             pattern_guess,
         )
+        from d810.optimizers.microcode.instructions.peephole import (  # noqa: F401
+            packed_qword_projection_native,
+            packed_store_packuswb_native,
+        )
 
         rules = [
             rule_cls()
@@ -1936,6 +1940,7 @@ class D810State(metaclass=SingletonMeta):
         """Every block rule available to be matched against a config."""
         from d810.optimizers.microcode.instructions.peephole import (  # noqa: F401
             modular_product_nonzero_native,
+            paired_return_callsite_native,
             predicate_root_recovery_native,
             rotate_idiom_recovery_native,
         )

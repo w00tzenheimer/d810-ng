@@ -34,6 +34,7 @@ _LIVE_IMPLEMENTATION_NAMES = (
     "ExampleGuessingRule",
     "OrChain",
     "PackedQwordScalarProjectionRule",
+    "PackedStorePackuswbRule",
     "ReplaceMovHighContext",
     "ReplaceReadonlyAddressOfWithImmediate",
     "RotateHelperInlineRule",
@@ -53,6 +54,7 @@ _LIVE_FLOW_IMPLEMENTATION_NAMES = frozenset(
     {
         "FiniteZeroSetPredicateBlockRule",
         "ModularProductNonzeroBlockRule",
+        "PairedReturnCallSiteBlockRule",
     }
 )
 
@@ -64,6 +66,8 @@ _TRANSFORM_ID_OVERRIDES = {
     "FiniteZeroSetPredicateBlockRule": "finite-zero-set-predicate",
     "ModularProductNonzeroBlockRule": "modular-product-nonzero",
     "PackedQwordScalarProjectionRule": "packed-qword-scalar-projection",
+    "PackedStorePackuswbRule": "packed-store-packuswb",
+    "PairedReturnCallSiteBlockRule": "paired-return-callsite",
 }
 
 # The hook schedule must carry the concrete runtime class identities.  The

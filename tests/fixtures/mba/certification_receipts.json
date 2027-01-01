@@ -648,6 +648,14 @@
     },
     {
       "canonical_name": null,
+      "family": "division",
+      "reason": "division and cast semantics are not portable",
+      "semantic_fingerprint": null,
+      "source_name": "UnsignedMagicModulo7Rule",
+      "status": "rejected"
+    },
+    {
+      "canonical_name": null,
       "family": "hodur",
       "reason": "profile-specific semantics are not portable",
       "semantic_fingerprint": null,

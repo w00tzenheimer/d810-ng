@@ -25,6 +25,7 @@ import pytest
 idaapi = pytest.importorskip("idaapi")
 idapro = pytest.importorskip("idapro")
 ida_hexrays = pytest.importorskip("ida_hexrays")
+ida_nalt = pytest.importorskip("ida_nalt")
 ida_name = pytest.importorskip("ida_name")
 
 from d810.core.config import ProjectConfiguration  # noqa: E402
@@ -274,6 +275,22 @@ def _route_configs() -> dict[str, dict[str, object] | None]:
                 },
             ]
         },
+        "m0_residuals": {
+            "pipeline_v2": [
+                {
+                    "pass_id": "mba-simplify",
+                    "options": {
+                        "transforms": [
+                            "packed-qword-scalar-projection",
+                            "packed-store-packuswb",
+                            "paired-return-callsite",
+                            "unsigned-magic-modulo-7",
+                            "add-hackers-delight-2",
+                        ]
+                    },
+                },
+            ]
+        },
         "egglog": {
             "pipeline_v2": [
                 {
@@ -328,6 +345,8 @@ def test_m0_packed_qword_and_conditional_baseline() -> None:
             from d810.manager.state import D810State
 
             eas = {name: _resolve_symbol_ea(name) for _, name in _M0_CASES}
+            pair_callee_ea = _resolve_symbol_ea("m0_pair_callee")
+            pair_callee_userti_after_residuals: bool | None = None
             # Warm up Hex-Rays once before timing.
             _decompile_uncached(next(iter(eas.values())))
 
@@ -402,6 +421,10 @@ def test_m0_packed_qword_and_conditional_baseline() -> None:
                         "active_ins_rules": len(rules),
                         "cases": per_case,
                     }
+                    if route_name == "m0_residuals":
+                        pair_callee_userti_after_residuals = bool(
+                            ida_nalt.is_userti(pair_callee_ea)
+                        )
                 finally:
                     try:
                         state.stop_d810()
@@ -454,3 +477,40 @@ def test_m0_packed_qword_and_conditional_baseline() -> None:
     assert "_mm_unpacklo_epi64" in neg_pseudo
     assert "_mm_add_epi64" in neg_pseudo
     assert "_mm_srli_si128" in neg_pseudo
+
+    # M0 residuals route: M1 + M2 + M3a + M3b all active together.
+    assert routes_report["m0_residuals"]["status"] == "ACTIVE"
+    res_cases = routes_report["m0_residuals"]["cases"]
+
+    for pos_name in (
+        "m0_packed_qword_add",
+        "m0_packed_qword_sub",
+        "m0_packed_qword_xor",
+        "m0_packed_qword_mba_add",
+    ):
+        pseudo = res_cases[pos_name]["pseudocode"]
+        assert "_mm_" not in pseudo, f"{pos_name} retained SSE2 intrinsics:\n{pseudo}"
+
+    res_neg_pseudo = res_cases["m0_packed_qword_high_lane_live"]["pseudocode"]
+    assert "_mm_unpacklo_epi64" in res_neg_pseudo
+    assert "_mm_add_epi64" in res_neg_pseudo
+    assert "_mm_srli_si128" in res_neg_pseudo
+
+    # M2: saturating PACKUSWB+PSHUFB store must eliminate SIMD intrinsics while
+    # preserving exact 0..255 signed-word saturation checks.
+    m2_pseudo = res_cases["m0_packed_store_packuswb"]["pseudocode"]
+    assert "_mm_" not in m2_pseudo, f"M2 retained SIMD intrinsics:\n{m2_pseudo}"
+    assert "255" in m2_pseudo, f"M2 missing saturation upper bound:\n{m2_pseudo}"
+
+    # M3a: bounded-domain unsigned magic modulo 7 must recover `% 7`.
+    m3a_pseudo = res_cases["m0_inc_byte_mod7_magic"]["pseudocode"]
+    assert "% 7" in m3a_pseudo, f"M3a did not recover `% 7`:\n{m3a_pseudo}"
+    assert "2454267027" not in m3a_pseudo
+    assert "0x92492493" not in m3a_pseudo.lower()
+
+    # M3b: call-site-scoped paired RAX:RDX return must remove unassigned `// rdx`
+    # and widen the local call without mutating the callee's global IDB type.
+    m3b_pseudo = res_cases["m0_paired_return_caller"]["pseudocode"]
+    assert "unsigned __int128" in m3b_pseudo, f"M3b missing 16-byte pair:\n{m3b_pseudo}"
+    assert "// rdx" not in m3b_pseudo, f"M3b retained unassigned rdx:\n{m3b_pseudo}"
+    assert pair_callee_userti_after_residuals is False

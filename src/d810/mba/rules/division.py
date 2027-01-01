@@ -40,6 +40,8 @@ class UnsignedMagicModSpec:
     zext_bits: int = 64
     high_bits: int = 32
     shift: int = 1
+    max_valid_x: int | None = None
+    commutative: bool = False
 
     @property
     def divisor_const(self):
@@ -73,6 +75,11 @@ def make_unsigned_magic_mod_rule(spec: UnsignedMagicModSpec):
         if not _candidate_widths_match(candidate, spec, x_mop, magic_mop):
             return False
 
+        if spec.max_valid_x is not None:
+            upper_bound = _resolve_unsigned_upper_bound(self, candidate["x_0"], x_mop)
+            if upper_bound is None or upper_bound > spec.max_valid_x:
+                return False
+
         evaluator = getattr(self, "_runtime_constant_evaluator", None)
         if evaluator is None:
             return False
@@ -95,7 +102,7 @@ def make_unsigned_magic_mod_rule(spec: UnsignedMagicModSpec):
             "maturities": _ALL_MATURITIES,
             "PATTERN": pattern,
             "REPLACEMENT": Umod(x, divisor),
-            "GENERATE_COMMUTATIVE_PERMUTATIONS": False,
+            "GENERATE_COMMUTATIVE_PERMUTATIONS": spec.commutative,
             "SKIP_VERIFICATION": True,
             "DESCRIPTION": (
                 "Simplify unsigned magic divide-by-"
@@ -164,6 +171,72 @@ def _child(node, name: str):
         return None
 
 
+def _portable_unsigned_upper_bound(node, max_depth: int = 8) -> int | None:
+    """Compute a sound portable upper bound for unit-test AST/stub nodes."""
+    if node is None or max_depth < 0:
+        return None
+    explicit = getattr(node, "unsigned_upper_bound", None)
+    if type(explicit) is int and explicit >= 0:
+        return explicit
+    mop = getattr(node, "mop", None)
+    if mop is not None and mop is not node:
+        mop_explicit = getattr(mop, "unsigned_upper_bound", None)
+        if type(mop_explicit) is int and mop_explicit >= 0:
+            return mop_explicit
+    size = _size_bytes(node)
+    if size is None or size <= 0 or size > 8:
+        return None
+    full_mask = (1 << (size * 8)) - 1
+    const_val = _constant_value(node)
+    if const_val is not None:
+        return const_val & full_mask
+    op = getattr(node, "op", None)
+    if op == "xdu":
+        child_ub = _portable_unsigned_upper_bound(_child(node, "left"), max_depth - 1)
+        return None if child_ub is None else min(child_ub, full_mask)
+    if op == "add":
+        left_ub = _portable_unsigned_upper_bound(_child(node, "left"), max_depth - 1)
+        right_ub = _portable_unsigned_upper_bound(_child(node, "right"), max_depth - 1)
+        if left_ub is not None and right_ub is not None and left_ub + right_ub <= full_mask:
+            return left_ub + right_ub
+        return full_mask
+    if op == "and":
+        left_ub = _portable_unsigned_upper_bound(_child(node, "left"), max_depth - 1)
+        right_ub = _portable_unsigned_upper_bound(_child(node, "right"), max_depth - 1)
+        if left_ub is not None and right_ub is not None:
+            return min(left_ub, right_ub)
+        return full_mask
+    if op == "shr":
+        left_ub = _portable_unsigned_upper_bound(_child(node, "left"), max_depth - 1)
+        shift_val = _constant_value(_child(node, "right"))
+        if left_ub is not None and shift_val is not None and 0 <= shift_val < size * 8:
+            return left_ub >> shift_val
+        return full_mask
+    return full_mask
+
+
+def _resolve_unsigned_upper_bound(rule, x_node, x_mop) -> int | None:
+    bound_fn = getattr(rule, "_runtime_unsigned_upper_bound", None)
+    if callable(bound_fn):
+        try:
+            runtime_ub = bound_fn(x_mop)
+        except Exception:
+            runtime_ub = None
+        if type(runtime_ub) is int and runtime_ub >= 0:
+            return runtime_ub
+    return _portable_unsigned_upper_bound(x_node)
+
+
+def _split_commuted_pair(parent, predicate):
+    left = _child(parent, "left")
+    right = _child(parent, "right")
+    if predicate(left):
+        return left, right
+    if predicate(right):
+        return right, left
+    return left, right
+
+
 def _candidate_widths_match(
     candidate,
     spec: UnsignedMagicModSpec,
@@ -186,13 +259,18 @@ def _candidate_widths_match(
         return False
 
     divisor_mul = _child(candidate, "right")
-    divisor_leaf = _child(divisor_mul, "left")
-    shift_node = _child(divisor_mul, "right")
+    shift_node, divisor_leaf = _split_commuted_pair(
+        divisor_mul,
+        lambda node: _child(node, "left") is not None
+        and _child(node, "right") is not None,
+    )
     high_node = _child(shift_node, "left")
     shift_leaf = _child(shift_node, "right")
     product_node = _child(high_node, "left")
-    zext_node = _child(product_node, "left")
-    magic_leaf = _child(product_node, "right")
+    zext_node, magic_leaf = _split_commuted_pair(
+        product_node,
+        lambda node: _child(node, "left") is not None,
+    )
     zext_x_leaf = _child(zext_node, "left")
 
     expected_sizes = (
@@ -224,5 +302,22 @@ UnsignedMagicModulo3Rule = make_unsigned_magic_mod_rule(
         divisor=3,
         magic=0xAAAAAAAB,
         shift=1,
+    )
+)
+
+# Exact mathematical threshold for 32-bit unsigned ``(x * 0x92492493) >> 34``:
+# since ``7 * 0x92492493 = 2^34 + 5``, the quotient is exact for every
+# ``0 <= x <= 3_435_973_840`` (0xCCCCCCD0) and fails first at 3_435_973_841.
+# Guarding on a proven static upper bound admits bounded dividends such as
+# ``(uint32_t)(uint8_t)b + 1`` (range 1..256) while refusing unbounded u32.
+MAX_VALID_UNSIGNED_MOD7_DIVIDEND = 3435973840
+
+UnsignedMagicModulo7Rule = make_unsigned_magic_mod_rule(
+    UnsignedMagicModSpec(
+        divisor=7,
+        magic=0x92492493,
+        shift=2,
+        max_valid_x=MAX_VALID_UNSIGNED_MOD7_DIVIDEND,
+        commutative=True,
     )
 )

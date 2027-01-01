@@ -139,7 +139,10 @@ MBA_RULE_FAMILIES: Mapping[str, tuple[type[VerifiableRule], ...]] = (
                 cst.CstSimplificationRule21,
                 cst.CstSimplificationRule22,
             ),
-            "division": (division.UnsignedMagicModulo3Rule,),
+            "division": (
+                division.UnsignedMagicModulo3Rule,
+                division.UnsignedMagicModulo7Rule,
+            ),
             "hodur": (
                 hodur.Xor_Hodur_1,
                 hodur.Bnot_Hodur_1,

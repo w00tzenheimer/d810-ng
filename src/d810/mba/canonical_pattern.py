@@ -46,6 +46,7 @@ TRANSIENT_RULE_STATE_FIELDS = frozenset(
         "_current_blk",
         "_current_ins",
         "_runtime_constant_evaluator",
+        "_runtime_unsigned_upper_bound",
     }
 )
 
