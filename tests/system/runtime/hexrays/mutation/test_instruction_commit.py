@@ -175,9 +175,9 @@ def _committer(
         count_minsn_nodes=lambda instruction: int(instruction.fingerprint),
         check_ins_mop_size_are_ok=lambda instruction: bool(instruction.operand_size_ok),
         build_z3_equivalence_proof=lambda _original, _replacement: (
-            proof_calls.append(True) if proof_calls is not None else None
-        )
-        or proof_result,
+            (proof_calls.append(True) if proof_calls is not None else None)
+            or proof_result
+        ),
         safe_verify=verify or (lambda _mba, _ctx: None),
         rewrite_history=history if history is not None else {},
         producer_cycle_quarantine=quarantine,
@@ -318,7 +318,9 @@ def test_context_capture_maps_unknown_maturity_sentinel_to_safe_zero() -> None:
     assert context.epoch.maturity == 0
 
 
-def test_context_capture_null_block_uses_zero_mba_identity_and_no_capabilities() -> None:
+def test_context_capture_null_block_uses_zero_mba_identity_and_no_capabilities() -> (
+    None
+):
     context = InstructionCommitContext.from_live(
         FakeInstruction(),
         None,
@@ -327,7 +329,9 @@ def test_context_capture_null_block_uses_zero_mba_identity_and_no_capabilities()
 
     assert context.epoch.mba_identity == 0
     assert context.epoch.maturity == 0
-    assert context.capabilities == NativeCallbackCapabilities(False, False, False, False)
+    assert context.capabilities == NativeCallbackCapabilities(
+        False, False, False, False
+    )
 
 
 def test_invalid_operand_size_is_rejected_without_swap() -> None:
@@ -403,7 +407,9 @@ def test_directional_cost_and_semantic_rank_admission_is_stable() -> None:
     assert instruction.swap_count == 0
 
 
-def test_legacy_compatibility_accepts_equal_cost_without_proof_and_runs_postconditions() -> None:
+def test_legacy_compatibility_accepts_equal_cost_without_proof_and_runs_postconditions() -> (
+    None
+):
     mba = FakeMba()
     block = FakeBlock(mba)
     instruction = FakeInstruction(fingerprint=1)
@@ -584,3 +590,141 @@ def test_quarantine_query_uses_the_candidate_function_owner(quarantined):
     assert block.mark_lists_dirty_count == (0 if quarantined else 1)
     if quarantined:
         assert receipt.reason == "native-mutation-quarantined"
+
+
+def test_strict_emission_proof_route_enforces_host_receipt_before_swap() -> None:
+    import time
+
+    from d810.backends.mba.native_emission import (
+        NativeMbaEmissionSource,
+        make_committer_strict_proof_validator,
+        verify_native_mba_emission,
+    )
+    from d810.mba.native_callback_lease import (
+        active_native_mba_lease,
+        native_mba_callback_scope,
+    )
+    from d810.mba.typed_term import TypedBvTerm
+
+    a = TypedBvTerm(None, 64, leaf_key=("reg", 1))
+    b = TypedBvTerm(None, 64, leaf_key=("reg", 2))
+    mba = TypedBvTerm(
+        "add",
+        64,
+        children=(
+            TypedBvTerm("xor", 64, children=(a, b)),
+            TypedBvTerm(
+                "mul",
+                64,
+                children=(
+                    TypedBvTerm(None, 64, value=2),
+                    TypedBvTerm("and", 64, children=(a, b)),
+                ),
+            ),
+        ),
+    )
+    simple = TypedBvTerm("add", 64, children=(a, b))
+
+    def fake_hash(ins, _ea=0):
+        return ins.fingerprint
+
+    validator = make_committer_strict_proof_validator(fake_hash)
+    committer = HexRaysInstructionCommitter(
+        hash_minsn=fake_hash,
+        strict_proof_validator=validator,
+    )
+    instruction = FakeInstruction(fingerprint=101)
+    replacement = FakeInstruction(opcode=2, fingerprint=202)
+    context = _context(
+        instruction,
+        block=FakeBlock(FakeMba()),
+        capabilities=NativeCallbackCapabilities(True, True, True, True),
+    )
+
+    # 1. A nonempty proof script string must be rejected before swap.
+    string_rejected = committer.commit(
+        context,
+        replace(
+            _candidate(
+                replacement,
+                before_fingerprint=101,
+                proof="def prove(): return 'unsat'",
+            ),
+            strict_emission_proof=True,
+        ),
+    )
+    assert string_rejected.committed is False
+    assert string_rejected.reason == "proof-rejected"
+    assert instruction.swap_count == 0
+
+    # 2. legacy_compatibility cannot bypass strict_emission_proof.
+    legacy_bypass = committer.commit(
+        context,
+        replace(
+            _candidate(
+                replacement,
+                before_fingerprint=101,
+                proof="proof",
+                legacy_compatibility=True,
+            ),
+            strict_emission_proof=True,
+        ),
+    )
+    assert legacy_bypass.committed is False
+    assert legacy_bypass.reason == "proof-rejected"
+    assert instruction.swap_count == 0
+
+    # 3. Host-issued UNSAT receipt rejects post-proof replacement mutation & commits clean candidate once.
+    with native_mba_callback_scope():
+        lease = active_native_mba_lease()
+        source = NativeMbaEmissionSource(
+            source_fingerprint=101,
+            operand_width_bits=64,
+            result_width_bits=64,
+            destination_identity=("reg", 0, 8),
+            epoch=context.epoch,
+            lease=lease,
+            source_term=mba,
+        )
+        receipt = verify_native_mba_emission(
+            source,
+            emitted_fingerprint=202,
+            emitted_destination_identity=("reg", 0, 8),
+            emitted_result_width_bits=64,
+            deadline_ns=time.monotonic_ns() + 5_000_000_000,
+            cancelled=lambda: False,
+            emitted_term=simple,
+        )
+        assert receipt is not None
+
+        mutated = FakeInstruction(opcode=2, fingerprint=999)
+        mutated_res = committer.commit(
+            context,
+            replace(
+                _candidate(
+                    mutated,
+                    before_fingerprint=101,
+                    proof=receipt,
+                ),
+                strict_emission_proof=True,
+            ),
+        )
+        assert mutated_res.committed is False
+        assert mutated_res.reason == "proof-rejected"
+        assert instruction.swap_count == 0
+
+        committed = committer.commit(
+            context,
+            replace(
+                _candidate(
+                    replacement,
+                    before_fingerprint=101,
+                    proof=receipt,
+                ),
+                strict_emission_proof=True,
+            ),
+        )
+        assert committed.committed is True
+        assert committed.applied_count == 1
+        assert instruction.swap_count == 1
+        assert instruction.fingerprint == 202

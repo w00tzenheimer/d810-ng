@@ -230,6 +230,7 @@ class InstructionRewriteCandidate:
     may_verify_mba: bool = False
     optimize_solo: bool = True
     legacy_compatibility: bool = False
+    strict_emission_proof: bool = False
     producer_rule_name: str = ""
     history_key: object | None = None
     epoch_before: NativeEpoch | None = None
@@ -260,6 +261,7 @@ class InstructionRewriteCandidate:
             "may_verify_mba",
             "optimize_solo",
             "legacy_compatibility",
+            "strict_emission_proof",
         ):
             object.__setattr__(self, name, _bool(getattr(self, name), name))
         if not isinstance(self.producer_rule_name, str):
@@ -415,6 +417,12 @@ class HexRaysInstructionCommitter:
         return_consumption_reader: (
             Callable[[int], ReturnRegisterConsumptionSnapshot | None] | None
         ) = None,
+        strict_proof_validator: (
+            Callable[
+                [object, InstructionCommitContext, InstructionRewriteCandidate], bool
+            ]
+            | None
+        ) = None,
     ) -> None:
         self._hash = hash_minsn
         self._count = count_minsn_nodes
@@ -426,6 +434,7 @@ class HexRaysInstructionCommitter:
         self._native_failure_quarantine = native_failure_quarantine
         self._lifecycle_authority = lifecycle_authority
         self._return_consumption_reader = return_consumption_reader
+        self._strict_proof_validator = strict_proof_validator
 
     @staticmethod
     def _rejected(
@@ -680,18 +689,37 @@ class HexRaysInstructionCommitter:
                 context, candidate, REASON_INVALID_OPERAND_SIZE, fingerprint
             )
 
-        proof_required = candidate.proof_required or candidate.mode is RewriteMode.SOLVE
-        if not candidate.legacy_compatibility and proof_required:
-            proof = candidate.proof
-            if proof is None:
-                try:
-                    proof = _invoke(self._proof, candidate.replacement, instruction)
-                except Exception:
-                    proof = None
-            if not proof:
+        if candidate.strict_emission_proof:
+            if candidate.legacy_compatibility or self._strict_proof_validator is None:
                 return self._rejected(
                     context, candidate, REASON_PROOF_REJECTED, fingerprint
                 )
+            try:
+                strict_ok = (
+                    self._strict_proof_validator(candidate.proof, context, candidate)
+                    is True
+                )
+            except Exception:
+                strict_ok = False
+            if not strict_ok:
+                return self._rejected(
+                    context, candidate, REASON_PROOF_REJECTED, fingerprint
+                )
+        else:
+            proof_required = (
+                candidate.proof_required or candidate.mode is RewriteMode.SOLVE
+            )
+            if not candidate.legacy_compatibility and proof_required:
+                proof = candidate.proof
+                if proof is None:
+                    try:
+                        proof = _invoke(self._proof, candidate.replacement, instruction)
+                    except Exception:
+                        proof = None
+                if not proof:
+                    return self._rejected(
+                        context, candidate, REASON_PROOF_REJECTED, fingerprint
+                    )
 
         try:
             old_nodes = int(_invoke(self._count, instruction))
