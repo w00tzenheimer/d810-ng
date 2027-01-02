@@ -58,6 +58,7 @@ _M0_CASES = (
     ("paired_return_m3b", "m0_paired_return_caller"),
     ("two_block_sign_m3c", "m0_two_block_sign_implication"),
     ("two_block_sign_m3c_neg", "m0_two_block_sign_extra_pred"),
+    ("two_block_sign_m3c_neg", "m0_two_block_sign_unmasked_lhs"),
 )
 
 _ORACLE_DRIVER_C = r"""
@@ -100,6 +101,8 @@ extern uint32_t m0_two_block_sign_implication(uint32_t, uint32_t);
 extern uint32_t m0_truth_two_block_sign_implication(uint32_t, uint32_t);
 extern uint32_t m0_two_block_sign_extra_pred(uint32_t, uint32_t, uint32_t);
 extern uint32_t m0_truth_two_block_sign_extra_pred(uint32_t, uint32_t, uint32_t);
+extern uint32_t m0_two_block_sign_unmasked_lhs(uint32_t, uint32_t);
+extern uint32_t m0_truth_two_block_sign_unmasked_lhs(uint32_t, uint32_t);
 
 #define CHECK_EQ(label, a, b) do { \
     if ((a) != (b)) { \
@@ -134,6 +137,8 @@ int main(void) {
                      m0_truth_two_block_sign_extra_pred((uint32_t)a, (uint32_t)b, 0));
             CHECK_EQ("sign_extra1", m0_two_block_sign_extra_pred((uint32_t)a, (uint32_t)b, 1),
                      m0_truth_two_block_sign_extra_pred((uint32_t)a, (uint32_t)b, 1));
+            CHECK_EQ("sign_unmasked", m0_two_block_sign_unmasked_lhs((uint32_t)a, (uint32_t)b),
+                     m0_truth_two_block_sign_unmasked_lhs((uint32_t)a, (uint32_t)b));
         }
     }
 
@@ -285,7 +290,11 @@ def _route_configs() -> dict[str, dict[str, object] | None]:
                             "packed-store-packuswb",
                             "paired-return-callsite",
                             "unsigned-magic-modulo-7",
+                            "two-block-sign-implication",
                             "add-hackers-delight-2",
+                            "add-hackers-delight-3",
+                            "add-scaled-hackers-delight-1",
+                            "sub-common-factor-1",
                         ]
                     },
                 },
@@ -500,13 +509,39 @@ def test_m0_packed_qword_and_conditional_baseline() -> None:
     # preserving exact 0..255 signed-word saturation checks.
     m2_pseudo = res_cases["m0_packed_store_packuswb"]["pseudocode"]
     assert "_mm_" not in m2_pseudo, f"M2 retained SIMD intrinsics:\n{m2_pseudo}"
-    assert "255" in m2_pseudo, f"M2 missing saturation upper bound:\n{m2_pseudo}"
+    assert "255" in m2_pseudo or "0xff" in m2_pseudo.lower(), (
+        f"M2 missing saturation upper bound:\n{m2_pseudo}"
+    )
 
-    # M3a: bounded-domain unsigned magic modulo 7 must recover `% 7`.
+    # M3a: mod3 and mod5 are natively covered by plain Hex-Rays; bounded-domain
+    # unsigned magic modulo 7 requires `unsigned-magic-modulo-7`.
+    plain_cases = routes_report["plain"]["cases"]
+    assert "% 3" in plain_cases["m0_inc_byte_mod3_magic"]["pseudocode"]
+    assert "% 5" in plain_cases["m0_inc_byte_mod5_magic"]["pseudocode"]
+
     m3a_pseudo = res_cases["m0_inc_byte_mod7_magic"]["pseudocode"]
     assert "% 7" in m3a_pseudo, f"M3a did not recover `% 7`:\n{m3a_pseudo}"
     assert "2454267027" not in m3a_pseudo
     assert "0x92492493" not in m3a_pseudo.lower()
+
+    # Scalar cancellations: linear, scaled-coefficient, and masked-byte forms.
+    linear_pseudo = res_cases["m0_scalar_cancel_linear"]["pseudocode"]
+    assert (
+        "^" not in linear_pseudo
+        and "&" not in linear_pseudo
+        and "|" not in linear_pseudo
+    ), f"m0_scalar_cancel_linear retained MBA ops:\n{linear_pseudo}"
+    coeff_pseudo = res_cases["m0_scalar_cancel_coeff"]["pseudocode"]
+    assert "^" not in coeff_pseudo and "&" not in coeff_pseudo, (
+        f"m0_scalar_cancel_coeff retained MBA ops:\n{coeff_pseudo}"
+    )
+    assert "3 * a1" in coeff_pseudo, (
+        f"m0_scalar_cancel_coeff did not simplify to 3 * a1:\n{coeff_pseudo}"
+    )
+    masked_pseudo = res_cases["m0_scalar_cancel_masked"]["pseudocode"]
+    assert "^" not in masked_pseudo and "&" not in masked_pseudo, (
+        f"m0_scalar_cancel_masked retained MBA ops:\n{masked_pseudo}"
+    )
 
     # M3b: call-site-scoped paired RAX:RDX return must remove unassigned `// rdx`
     # and widen the local call without mutating the callee's global IDB type.
@@ -514,3 +549,18 @@ def test_m0_packed_qword_and_conditional_baseline() -> None:
     assert "unsigned __int128" in m3b_pseudo, f"M3b missing 16-byte pair:\n{m3b_pseudo}"
     assert "// rdx" not in m3b_pseudo, f"M3b retained unassigned rdx:\n{m3b_pseudo}"
     assert pair_callee_userti_after_residuals is False
+
+    # M3c: two-block sign implication must confirm real residual in plain Hex-Rays,
+    # eliminate the unreachable 0xDEADBEEF branch when enabled, and preserve both
+    # negative controls (extra predecessor + unmasked lhs).
+    assert "DEADBEEF" in plain_cases["m0_two_block_sign_implication"]["pseudocode"].upper()
+    m3c_pseudo = res_cases["m0_two_block_sign_implication"]["pseudocode"]
+    assert "DEADBEEF" not in m3c_pseudo.upper(), (
+        f"M3c did not eliminate unreachable sign branch:\n{m3c_pseudo}"
+    )
+    assert "BAD0C0DE" in res_cases["m0_two_block_sign_extra_pred"]["pseudocode"].upper(), (
+        "M3c negative control (extra predecessor) was erroneously folded"
+    )
+    assert "FACEB00C" in res_cases["m0_two_block_sign_unmasked_lhs"]["pseudocode"].upper(), (
+        "M3c negative control (unmasked lhs) was erroneously folded"
+    )

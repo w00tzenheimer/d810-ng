@@ -394,6 +394,35 @@ class AddXor_Rule_2(VerifiableRule):
     REFERENCE = "AddXor pattern 2"
 
 
+class Add_ScaledHackersDelightRule_1(VerifiableRule):
+    """Simplify: c1*(x & y) + c2*(x ^ y) => c2*(x + y) where c1 == 2*c2
+
+    Scaled form of Hacker's Delight addition identity:
+        (2*c)*(x & y) + c*(x ^ y) = c*(2*(x & y) + (x ^ y)) = c*(x + y)
+
+    Holds for all bit-widths and all constants c (including when 2*c wraps mod 2^w).
+
+    NOTE: Direct monolithic Z3 bit-blasting of symbolic multiplication mixed with
+    bitwise AND/XOR times out at >=16 bits (similar to ``Mul_MBA_1``/``Mul_MBA_4``),
+    so ``SKIP_VERIFICATION = True`` avoids stalling ``compile_mba_rule_catalogue()``.
+    The identity is compositionally proved by Z3 across 8, 16, 32, and 64 bits in
+    ``tests/unit/mba/test_scalar_cancellation_rules.py``.
+    """
+
+    maturities = _ALL_MATURITIES
+    SKIP_VERIFICATION = True
+
+    c_1 = Const("c_1")
+    c_2 = Const("c_2")
+
+    PATTERN = c_1 * (x & y) + c_2 * (x ^ y)
+    REPLACEMENT = c_2 * (x + y)
+    CONSTRAINTS = [c_1 == TWO * c_2]
+
+    DESCRIPTION = "Simplify scaled XOR + 2*AND linear MBA identity to c*(x + y)"
+    REFERENCE = "Scaled Hacker's Delight addition identity"
+
+
 ADD_RULE_CLASSES = (
     Add_HackersDelightRule_1,
     Add_HackersDelightRule_2,
@@ -410,6 +439,7 @@ ADD_RULE_CLASSES = (
     Add_OllvmRule_4,
     AddXor_Rule_1,
     AddXor_Rule_2,
+    Add_ScaledHackersDelightRule_1,
 )
 
 

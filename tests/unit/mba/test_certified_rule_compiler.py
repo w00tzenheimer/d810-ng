@@ -79,14 +79,14 @@ def test_catalogue_receipts_keep_exact_declaration_order_and_counts() -> None:
         for rule_type in rule_types
     )
 
-    assert len(catalogue.receipts) == 201
-    assert len(catalogue.compiled_rules) == 121
+    assert len(catalogue.receipts) == 204
+    assert len(catalogue.compiled_rules) == 122
     assert tuple(receipt.key for receipt in catalogue.receipts) == expected_keys
     assert Counter(receipt.status for receipt in catalogue.receipts) == Counter(
         {
-            RuleCompilationStatus.COMPILED: 121,
+            RuleCompilationStatus.COMPILED: 122,
             RuleCompilationStatus.DUPLICATE: 4,
-            RuleCompilationStatus.REJECTED: 76,
+            RuleCompilationStatus.REJECTED: 78,
         }
     )
 

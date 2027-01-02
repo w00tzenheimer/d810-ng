@@ -1938,6 +1938,9 @@ class D810State(metaclass=SingletonMeta):
 
     def _build_known_block_rules(self) -> list:
         """Every block rule available to be matched against a config."""
+        from d810.optimizers.microcode.flow import (  # noqa: F401
+            two_block_sign_implication_native,
+        )
         from d810.optimizers.microcode.instructions.peephole import (  # noqa: F401
             modular_product_nonzero_native,
             paired_return_callsite_native,

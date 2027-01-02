@@ -70,6 +70,7 @@ MBA_RULE_FAMILIES: Mapping[str, tuple[type[VerifiableRule], ...]] = (
                 add.Add_OllvmRule_4,
                 add.AddXor_Rule_1,
                 add.AddXor_Rule_2,
+                add.Add_ScaledHackersDelightRule_1,
             ),
             "and": (
                 and_.And_HackersDelightRule_1,
@@ -244,6 +245,7 @@ MBA_RULE_FAMILIES: Mapping[str, tuple[type[VerifiableRule], ...]] = (
                 sub.Sub1And_HackersDelightRule_1,
                 sub.Sub1Or_MbaRule_1,
                 sub.Sub1And1_MbaRule_1,
+                sub.Sub_CommonFactorRule_1,
             ),
             "tigress": (
                 tigress.TigressIncrementRule,
