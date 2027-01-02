@@ -50,6 +50,21 @@ def test_packed_qword_transform_is_registered_and_opt_in() -> None:
             "UnsignedMagicModulo7Rule",
             ExecutionPipeline.INSTRUCTION,
         ),
+        (
+            "add-scaled-hackers-delight-1",
+            "Add_ScaledHackersDelightRule_1",
+            ExecutionPipeline.INSTRUCTION,
+        ),
+        (
+            "sub-common-factor-1",
+            "Sub_CommonFactorRule_1",
+            ExecutionPipeline.INSTRUCTION,
+        ),
+        (
+            "two-block-sign-implication",
+            "TwoBlockSignImplicationRule",
+            ExecutionPipeline.FLOW,
+        ),
     )
 
     for transform_id, impl_name, expected_pipeline in expected_opt_in:

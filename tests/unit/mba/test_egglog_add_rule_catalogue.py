@@ -106,9 +106,12 @@ def test_add_catalogue_rejects_hidden_get_constraints_override(monkeypatch):
 def test_add_catalogue_certifies_all_native_widths_and_preserves_aliases():
     catalogue = compile_add_rule_catalogue()
 
-    assert len(catalogue.receipts) == 15
+    assert len(catalogue.receipts) == 16
     assert len(catalogue.compiled_rules) == 13
     assert catalogue.entries == catalogue.receipts
+    scaled_receipt = catalogue.receipt_for("Add_ScaledHackersDelightRule_1")
+    assert scaled_receipt.status is RuleCompilationStatus.REJECTED
+    assert scaled_receipt.reason == "verification skipped"
     assert catalogue.receipt_for("Add_OllvmRule_3").status is RuleCompilationStatus.DUPLICATE
     assert (
         catalogue.receipt_for("Add_OllvmRule_3").canonical_name

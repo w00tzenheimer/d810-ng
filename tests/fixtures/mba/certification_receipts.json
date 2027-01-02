@@ -143,6 +143,14 @@
       "status": "compiled"
     },
     {
+      "canonical_name": null,
+      "family": "add",
+      "reason": "verification skipped",
+      "semantic_fingerprint": null,
+      "source_name": "Add_ScaledHackersDelightRule_1",
+      "status": "rejected"
+    },
+    {
       "canonical_name": "And_HackersDelightRule_1",
       "family": "and",
       "reason": null,
@@ -1340,6 +1348,14 @@
       "reason": null,
       "semantic_fingerprint": "669653d0fe3971f186e6f0088071270f2e6e377d390ad09f9169a5611b2a1089",
       "source_name": "Sub1And1_MbaRule_1",
+      "status": "compiled"
+    },
+    {
+      "canonical_name": "Sub_CommonFactorRule_1",
+      "family": "sub",
+      "reason": null,
+      "semantic_fingerprint": "4d6416e3d41892239d2ee3e3037de05202e0cfff626179258a4c63ce6a780408",
+      "source_name": "Sub_CommonFactorRule_1",
       "status": "compiled"
     },
     {

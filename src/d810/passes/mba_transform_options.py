@@ -55,6 +55,7 @@ _LIVE_FLOW_IMPLEMENTATION_NAMES = frozenset(
         "FiniteZeroSetPredicateBlockRule",
         "ModularProductNonzeroBlockRule",
         "PairedReturnCallSiteBlockRule",
+        "TwoBlockSignImplicationRule",
     }
 )
 
@@ -68,6 +69,7 @@ _TRANSFORM_ID_OVERRIDES = {
     "PackedQwordScalarProjectionRule": "packed-qword-scalar-projection",
     "PackedStorePackuswbRule": "packed-store-packuswb",
     "PairedReturnCallSiteBlockRule": "paired-return-callsite",
+    "TwoBlockSignImplicationRule": "two-block-sign-implication",
 }
 
 # The hook schedule must carry the concrete runtime class identities.  The

@@ -273,6 +273,26 @@ class Sub1And1_MbaRule_1(VerifiableRule):
     REFERENCE = "MBA constant pattern"
 
 
+class Sub_CommonFactorRule_1(VerifiableRule):
+    """Simplify: c1*x - c2*y => c1*(x - y) where c1 == c2
+
+    Factors a common multiplicative coefficient across subtraction in Z/(2^w Z),
+    enabling downstream cancellation such as ``3*(a + b) - 3*b => 3*a``.
+    """
+
+    maturities = _ALL_MATURITIES
+
+    c_1 = Const("c_1")
+    c_2 = Const("c_2")
+
+    PATTERN = c_1 * x - c_2 * y
+    REPLACEMENT = c_1 * (x - y)
+    CONSTRAINTS = [c_1 == c_2]
+
+    DESCRIPTION = "Factor common constant multiplier across subtraction"
+    REFERENCE = "Ring distributivity over Z/(2^w Z)"
+
+
 """
 SUB Rules Migration Complete!
 ==============================

@@ -226,43 +226,45 @@ EXPORT uint64_t m0_truth_paired_return_caller(uint64_t x, uint64_t y) {
 }
 
 /* -------------------------------------------------------------------------
- * 6. Two-block sign implications (M3c conditional gate + negative control)
+ * 6. Two-block sign implications (M3c conditional gate + negative controls)
  * ------------------------------------------------------------------------- */
 EXPORT uint32_t m0_two_block_sign_implication(uint32_t x, uint32_t y) {
     uint32_t lhs = x & UINT32_C(0x7FFFFFFF);
-    if (lhs < y) {
-        if ((int32_t)lhs < 0) {
+    if (lhs >= y) {
+        uint32_t diff = lhs - y;
+        if ((int32_t)diff < 0) {
             return UINT32_C(0xDEADBEEF);
         }
-        return lhs + UINT32_C(1);
+        return diff + UINT32_C(1);
     }
     return y;
 }
 
 EXPORT uint32_t m0_truth_two_block_sign_implication(uint32_t x, uint32_t y) {
     uint32_t lhs = x & UINT32_C(0x7FFFFFFF);
-    if (lhs < y) {
-        return lhs + UINT32_C(1);
+    if (lhs >= y) {
+        return (lhs - y) + UINT32_C(1);
     }
     return y;
 }
 
-/* Negative control: second predecessor brings an unmasked value to sign test. */
+/* Negative control 1: second predecessor brings an unmasked value to diff sign test. */
 EXPORT uint32_t m0_two_block_sign_extra_pred(uint32_t x, uint32_t y, uint32_t bypass) {
     uint32_t val;
     if (bypass) {
         val = x;
     } else {
         uint32_t lhs = x & UINT32_C(0x7FFFFFFF);
-        if (lhs >= y) {
+        if (lhs < y) {
             return y;
         }
         val = lhs;
     }
-    if ((int32_t)val < 0) {
+    uint32_t diff = val - y;
+    if ((int32_t)diff < 0) {
         return UINT32_C(0xBAD0C0DE);
     }
-    return val + UINT32_C(1);
+    return diff + UINT32_C(1);
 }
 
 EXPORT uint32_t m0_truth_two_block_sign_extra_pred(uint32_t x, uint32_t y, uint32_t bypass) {
@@ -271,13 +273,37 @@ EXPORT uint32_t m0_truth_two_block_sign_extra_pred(uint32_t x, uint32_t y, uint3
         val = x;
     } else {
         uint32_t lhs = x & UINT32_C(0x7FFFFFFF);
-        if (lhs >= y) {
+        if (lhs < y) {
             return y;
         }
         val = lhs;
     }
-    if ((int32_t)val < 0) {
+    uint32_t diff = val - y;
+    if ((int32_t)diff < 0) {
         return UINT32_C(0xBAD0C0DE);
     }
-    return val + UINT32_C(1);
+    return diff + UINT32_C(1);
+}
+
+/* Negative control 2: unique predecessor and unsigned lhs >= y, but lhs sign bit is NOT clear. */
+EXPORT uint32_t m0_two_block_sign_unmasked_lhs(uint32_t x, uint32_t y) {
+    if (x >= y) {
+        uint32_t diff = x - y;
+        if ((int32_t)diff < 0) {
+            return UINT32_C(0xFACEB00C);
+        }
+        return diff + UINT32_C(1);
+    }
+    return y;
+}
+
+EXPORT uint32_t m0_truth_two_block_sign_unmasked_lhs(uint32_t x, uint32_t y) {
+    if (x >= y) {
+        uint32_t diff = x - y;
+        if ((int32_t)diff < 0) {
+            return UINT32_C(0xFACEB00C);
+        }
+        return diff + UINT32_C(1);
+    }
+    return y;
 }
